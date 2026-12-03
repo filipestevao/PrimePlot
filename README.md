@@ -14,7 +14,7 @@ PrimePlot is an open-source desktop application for scientific plotting. It is d
 > **Alpha status** - The core workflow is functional. Expect rough edges and format changes before the first stable release. Prebuilt binaries are available on the [Releases](https://github.com/filipestevao/PrimePlot/releases) page.
 
 > [!NOTE]
-> - **Linux AppImage** — Uses FUSE. If FUSE is unavailable, run it with `APPIMAGE_EXTRACT_AND_RUN=1 ./PrimePlot-linux-x86_64.AppImage`.
+> - **Linux AppImage** — Requires GTK 3.24 or newer (`gtk3` on Fedora/Arch; `libgtk-3-0` on Debian/Ubuntu, or `libgtk-3-0t64` on Ubuntu 24.04+). Uses FUSE; if FUSE is unavailable, run it with `APPIMAGE_EXTRACT_AND_RUN=1 ./PrimePlot-linux-x86_64.AppImage`.
 > - **Linux (Wayland & X11)** — Fully supported on both display servers. Window size and maximized state persist across launches on both, while on Wayland the compositor controls placement so the window always reopens centered rather than at its previous screen position.
 
 <p align="center">

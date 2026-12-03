@@ -17,11 +17,17 @@ Future<void> ensureLinuxDesktopIntegration() async {
 
   try {
     final bundleDir = File(Platform.resolvedExecutable).parent;
+    // Inside an AppImage the executable lives in $APPDIR/usr/bin while the
+    // share tree is at $APPDIR/usr/share, not next to the executable.
+    final appDir = Platform.environment['APPDIR'];
+    final shareDir = (appDir != null && appDir.isNotEmpty)
+        ? '$appDir/usr/share'
+        : '${bundleDir.path}/share';
     final desktopTemplate = File(
-      '${bundleDir.path}/share/applications/$_desktopFileName',
+      '$shareDir/applications/$_desktopFileName',
     );
     final bundleIcon = File(
-      '${bundleDir.path}/share/icons/hicolor/512x512/apps/$_iconFileName',
+      '$shareDir/icons/hicolor/512x512/apps/$_iconFileName',
     );
     if (!await desktopTemplate.exists() || !await bundleIcon.exists()) {
       return;
@@ -44,9 +50,13 @@ Future<void> ensureLinuxDesktopIntegration() async {
     }
 
     final template = await desktopTemplate.readAsString();
+    // The AppImage mount path disappears on exit; point the launcher at the
+    // .AppImage file when available so it keeps working after a restart.
+    final execPath =
+        Platform.environment['APPIMAGE'] ?? Platform.resolvedExecutable;
     final desktop = template.replaceFirst(
       RegExp(r'^Exec=.*$', multiLine: true),
-      'Exec=${_quoteExec(Platform.resolvedExecutable)}',
+      'Exec=${_quoteExec(execPath)}',
     );
     if (!await installedDesktop.exists() ||
         await installedDesktop.readAsString() != desktop) {

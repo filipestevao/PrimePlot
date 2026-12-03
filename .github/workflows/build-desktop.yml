@@ -44,7 +44,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config \
             libgtk-3-dev liblzma-dev libstdc++-12-dev \
-            patchelf libgtk-3-bin libglib2.0-bin librsvg2-bin \
             desktop-file-utils file
 
       - name: Build Linux bundle
@@ -69,36 +68,49 @@ jobs:
           cp -a "$BUNDLE/PrimePlot" "$BUNDLE/lib" "$BUNDLE/data" "$APP_DIR/usr/bin/"
           cp -a "$BUNDLE/share/." "$APP_DIR/usr/share/"
 
-          # linuxdeploy moves the engine and plugins to usr/lib and rewrites the
-          # engine's RUNPATH to $ORIGIN. The Rust bridge is dlopen'd by name, so
-          # it must be present there too.
-          mkdir -p "$APP_DIR/usr/lib"
-          cp -a "$BUNDLE/lib/librust_lib_frontend.so" "$APP_DIR/usr/lib/"
+          # AppImage root entries used by appimagetool and .DirIcon.
+          ln -sf usr/share/applications/com.primeplot.frontend.desktop \
+            "$APP_DIR/com.primeplot.frontend.desktop"
+          ln -sf usr/share/icons/hicolor/512x512/apps/com.primeplot.frontend.png \
+            "$APP_DIR/com.primeplot.frontend.png"
+          ln -sf usr/share/icons/hicolor/512x512/apps/com.primeplot.frontend.png \
+            "$APP_DIR/.DirIcon"
 
-          curl -fsSL -o /tmp/linuxdeploy \
-            https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
-          # Static type-2 runtime: no system libfuse2 dependency. FUSE itself is
-          # still required at runtime; systems without it can use
-          # APPIMAGE_EXTRACT_AND_RUN=1.
+          cat > "$APP_DIR/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+          exec "$HERE/usr/bin/PrimePlot" "$@"
+          EOF
+          chmod +x "$APP_DIR/AppRun"
+
+          # GTK, GLib, and their stack must come from the host; bundling them
+          # breaks cursor/theme discovery on Wayland (for example Fedora KDE).
+          if find "$APP_DIR" \( -name 'libgtk-3.so*' -o -name 'libgdk-3.so*' \
+               -o -name 'libglib-2.0.so*' -o -name 'libgio-2.0.so*' \
+               -o -name 'libgobject-2.0.so*' -o -name 'libpango*.so*' \
+               -o -name 'libharfbuzz.so*' -o -name 'libepoxy.so*' \) | grep -q .; then
+            echo "GTK/GLib/Pango must come from the host" >&2
+            exit 1
+          fi
+
+          # appimagetool 1.9.1, pinned by SHA-256. The static type-2 runtime
+          # avoids a system libfuse2 dependency; FUSE itself is still required
+          # at runtime, and APPIMAGE_EXTRACT_AND_RUN=1 works without it.
+          curl -fsSL -o /tmp/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /tmp/appimagetool" \
+            | sha256sum -c -
           curl -fsSL -o /tmp/appimage-runtime \
             https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
           echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  /tmp/appimage-runtime" \
             | sha256sum -c -
-          chmod +x /tmp/linuxdeploy /tmp/appimage-runtime
-          export PATH="/tmp:$PATH"
-          export APPIMAGE_EXTRACT_AND_RUN=1
-          export LDAI_RUNTIME_FILE=/tmp/appimage-runtime
-          # linuxdeploy's bundled strip cannot handle newer ELF sections
-          # (e.g. .relr.dyn) and aborts before setting RUNPATHs.
-          export NO_STRIP=1
+          chmod +x /tmp/appimagetool /tmp/appimage-runtime
 
-          linuxdeploy --appdir "$APP_DIR" \
-            --executable "$APP_DIR/usr/bin/PrimePlot" \
-            --desktop-file "$APP_DIR/usr/share/applications/com.primeplot.frontend.desktop" \
-            --icon-file "$APP_DIR/usr/share/icons/hicolor/512x512/apps/com.primeplot.frontend.png" \
-            --output appimage
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 appimagetool \
+            --no-appstream --runtime-file /tmp/appimage-runtime \
+            "$APP_DIR" "$DIST/PrimePlot-linux-x86_64.AppImage"
 
-          mv PrimePlot-x86_64.AppImage "$DIST/PrimePlot-linux-x86_64.AppImage"
           file "$DIST/PrimePlot-linux-x86_64.AppImage" | grep -q 'static-pie linked'
           ls -lh "$DIST"
 
