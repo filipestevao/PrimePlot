@@ -115,7 +115,7 @@ class ProjectState {
   final ValueNotifier<bool> useThousands = ValueNotifier(false);
 
   /// Check GitHub for new versions on startup.
-  final ValueNotifier<bool> checkForUpdates = ValueNotifier(false);
+  final ValueNotifier<bool> checkForUpdates = ValueNotifier(true);
 
   /// Loads saved user preferences from the Rust backend.
   void initTheme() {

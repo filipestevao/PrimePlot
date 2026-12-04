@@ -16,7 +16,7 @@ pub struct AppPreferences {
     #[serde(default)]
     pub thousands_separator: bool,
     /// Check GitHub for new versions on startup.
-    #[serde(default)]
+    #[serde(default = "default_check_for_updates")]
     pub check_for_updates: bool,
 }
 
@@ -26,6 +26,10 @@ fn default_theme() -> String {
 
 fn default_decimal_separator() -> String {
     ".".to_string()
+}
+
+fn default_check_for_updates() -> bool {
+    true
 }
 
 /// Validated decimal separator (anything else falls back to dot).
@@ -43,7 +47,7 @@ impl Default for AppPreferences {
             theme: default_theme(),
             decimal_separator: default_decimal_separator(),
             thousands_separator: false,
-            check_for_updates: false,
+            check_for_updates: true,
         }
     }
 }
@@ -103,7 +107,7 @@ mod tests {
     fn test_default_preferences() {
         let prefs = AppPreferences::default();
         assert_eq!(prefs.theme, "primeplot");
-        assert!(!prefs.check_for_updates);
+        assert!(prefs.check_for_updates);
     }
 
     #[test]
@@ -151,18 +155,25 @@ mod tests {
         assert_eq!(empty_loaded.theme, "primeplot");
         assert_eq!(empty_loaded.decimal_separator, ".");
         assert!(!empty_loaded.thousands_separator);
-        assert!(!empty_loaded.check_for_updates);
+        assert!(empty_loaded.check_for_updates);
     }
 
     #[test]
-    fn test_check_for_updates_migrates_to_false() {
+    fn test_check_for_updates_missing_field_defaults_true() {
         // Pre-Step-G prefs files carry no check_for_updates field.
         let legacy: AppPreferences = serde_json::from_str(
             r#"{"theme":"dark","decimal_separator":",","thousands_separator":true}"#,
         )
         .unwrap();
         assert_eq!(legacy.theme, "dark");
-        assert!(!legacy.check_for_updates);
+        assert!(legacy.check_for_updates);
+    }
+
+    #[test]
+    fn test_check_for_updates_explicit_false_is_kept() {
+        let stored: AppPreferences =
+            serde_json::from_str(r#"{"check_for_updates":false}"#).unwrap();
+        assert!(!stored.check_for_updates);
     }
 
     #[test]
