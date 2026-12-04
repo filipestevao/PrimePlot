@@ -16,6 +16,7 @@ import '../../src/rust/api/properties.dart';
 import '../../src/rust/api/transforms.dart';
 import 'plot_geometry.dart';
 import 'plot_viewport.dart';
+import 'series_order.dart';
 
 Color _parseColor(String value, Color fallback) {
   final trimmed = value.trim();
@@ -161,6 +162,23 @@ double _legendReservedRight(
   return layout.boxWidth + layout.padding * 2;
 }
 
+/// A Table child resolved to canvas-ready columns before the ordered pass.
+class _ResolvedTable {
+  const _ResolvedTable({
+    required this.name,
+    required this.xs,
+    required this.ys,
+    required this.xErrors,
+    required this.yErrors,
+  });
+
+  final String name;
+  final List<double> xs;
+  final List<double> ys;
+  final List<double> xErrors;
+  final List<double> yErrors;
+}
+
 class PlotCanvas extends StatelessWidget {
   const PlotCanvas({super.key});
 
@@ -216,13 +234,8 @@ class PlotCanvas extends StatelessWidget {
             final plotNode = (root != null && plotId != null)
                 ? st.findNodeById(root, plotId)
                 : null;
-            final functionNodes = plotNode == null || selectDataset
-                ? const <ProjectNode>[]
-                : plotNode.children.where((c) {
-                    if (c.nodeType != NodeType.function) return false;
-                    if (selectFunction) return c.id == selectedId;
-                    return true;
-                  }).toList();
+            final isolating =
+                selectDataset && st.isolateActiveCurve.value;
 
             final toPlotScoped = selectFunction
                 ? const <DTODataTable>[]
@@ -231,11 +244,19 @@ class PlotCanvas extends StatelessWidget {
                       : (primaryTable != null
                             ? [primaryTable]
                             : const <DTODataTable>[]));
+            final seriesRefs = orderedGraphSeries(
+              plotNode,
+              toPlotScoped.map((t) => t.id),
+              includeFunctions: !isolating,
+            );
             final scopedHasTabular = toPlotScoped.any(
               (t) => t.columns.length >= 2 && t.columns.first.data.isNotEmpty,
             );
 
-            if (!scopedHasTabular && functionNodes.isEmpty) {
+            if (!scopedHasTabular &&
+                !seriesRefs.any(
+                  (r) => r.kind == GraphSeriesKind.function,
+                )) {
               return Center(
                 child: Text(
                   'No data available to plot.',
@@ -256,9 +277,8 @@ class PlotCanvas extends StatelessWidget {
                     final yErrorSeries = <List<double>>[];
                     final tableProps = <TableProperties>[];
                     final tableNames = <String>[];
-                    final toPlot = toPlotScoped;
-
-                    for (final tableData in toPlot) {
+                    final resolvedTables = <String, _ResolvedTable>{};
+                    for (final tableData in toPlotScoped) {
                       DTODataColumn? xCol;
                       DTODataColumn? yCol;
                       DTODataColumn? xErrCol;
@@ -310,36 +330,13 @@ class PlotCanvas extends StatelessWidget {
                         }
                       }
 
-                      seriesX.add(xClean);
-                      seriesY.add(yClean);
-                      xErrorSeries.add(
-                        hasXErr ? xErrClean : const <double>[],
+                      resolvedTables[tableData.id] = _ResolvedTable(
+                        name: tableData.name,
+                        xs: xClean,
+                        ys: yClean,
+                        xErrors: hasXErr ? xErrClean : const <double>[],
+                        yErrors: hasYErr ? yErrClean : const <double>[],
                       );
-                      yErrorSeries.add(
-                        hasYErr ? yErrClean : const <double>[],
-                      );
-                      tableNames.add(tableData.name);
-
-                      try {
-                        tableProps.add(getTableProperties(nodeId: tableData.id));
-                      } catch (_) {
-                        tableProps.add(
-                          TableProperties(
-                            legendDisplayName: tableData.name,
-                            lineStyle: 'Full',
-                            lineThickness: 2.5,
-                            lineVisible: true,
-                            markerType: 'Circle',
-                            markerVisible: false,
-                            lineColor: '#1F77B4',
-                            markerColor: '#000000',
-                            markerSize: 4.0,
-                            legendLatex: false,
-                            showErrorBars: true,
-                            errorBarColor: null,
-                          ),
-                        );
-                      }
                     }
 
                     // Analytical `f(x)` curves, sampled live over the view
@@ -347,45 +344,79 @@ class PlotCanvas extends StatelessWidget {
                     // else [-10, 10]). Local per-function domain overrides
                     // apply inside Rust. Broken equations are skipped here;
                     // the Function inspector surfaces the error.
-                    final functionIds = <String>[];
-                    {
-                      var lo = -10.0;
-                      var hi = 10.0;
-                      var fMin = double.infinity;
-                      var fMax = double.negativeInfinity;
-                      for (final xs in seriesX) {
-                        for (final x in xs) {
-                          if (x.isFinite) {
-                            if (x < fMin) fMin = x;
-                            if (x > fMax) fMax = x;
-                          }
+                    var lo = -10.0;
+                    var hi = 10.0;
+                    var fMin = double.infinity;
+                    var fMax = double.negativeInfinity;
+                    for (final table in resolvedTables.values) {
+                      for (final x in table.xs) {
+                        if (x.isFinite) {
+                          if (x < fMin) fMin = x;
+                          if (x > fMax) fMax = x;
                         }
                       }
-                      if (fMin.isFinite && fMax.isFinite && fMax > fMin) {
-                        lo = fMin;
-                        hi = fMax;
-                      }
-                      final gxMin = graphProps?.xMin;
-                      final gxMax = graphProps?.xMax;
-                      if (gxMin != null &&
-                          gxMax != null &&
-                          gxMin.isFinite &&
-                          gxMax.isFinite &&
-                          gxMax > gxMin) {
-                        lo = gxMin;
-                        hi = gxMax;
-                      }
-                      for (final fn in functionNodes) {
+                    }
+                    if (fMin.isFinite && fMax.isFinite && fMax > fMin) {
+                      lo = fMin;
+                      hi = fMax;
+                    }
+                    final gxMin = graphProps?.xMin;
+                    final gxMax = graphProps?.xMax;
+                    if (gxMin != null &&
+                        gxMax != null &&
+                        gxMin.isFinite &&
+                        gxMax.isFinite &&
+                        gxMax > gxMin) {
+                      lo = gxMin;
+                      hi = gxMax;
+                    }
+
+                    final tableIds = <String>[];
+                    for (final ref in seriesRefs) {
+                      if (ref.kind == GraphSeriesKind.table) {
+                        final table = resolvedTables[ref.id];
+                        if (table == null) continue;
+                        seriesX.add(table.xs);
+                        seriesY.add(table.ys);
+                        xErrorSeries.add(table.xErrors);
+                        yErrorSeries.add(table.yErrors);
+                        tableNames.add(table.name);
+                        tableIds.add(ref.id);
+
+                        try {
+                          tableProps.add(getTableProperties(nodeId: ref.id));
+                        } catch (_) {
+                          tableProps.add(
+                            TableProperties(
+                              legendDisplayName: table.name,
+                              lineStyle: 'Full',
+                              lineThickness: 2.5,
+                              lineVisible: true,
+                              markerType: 'Circle',
+                              markerVisible: false,
+                              lineColor: '#1F77B4',
+                              markerColor: '#000000',
+                              markerSize: 4.0,
+                              legendLatex: false,
+                              showErrorBars: true,
+                              errorBarColor: null,
+                            ),
+                          );
+                        }
+                      } else {
+                        final fn = plotNode == null
+                            ? null
+                            : st.findNodeById(plotNode, ref.id);
                         FunctionProperties fprops;
                         try {
-                          fprops = getFunctionProperties(nodeId: fn.id);
+                          fprops = getFunctionProperties(nodeId: ref.id);
                         } catch (_) {
                           continue;
                         }
                         List<Point2D> pts;
                         try {
                           pts = getFunctionCurveData(
-                            nodeId: fn.id,
+                            nodeId: ref.id,
                             viewportXMin: lo,
                             viewportXMax: hi,
                           );
@@ -397,7 +428,7 @@ class PlotCanvas extends StatelessWidget {
                         seriesY.add([for (final p in pts) p.y]);
                         xErrorSeries.add(const <double>[]);
                         yErrorSeries.add(const <double>[]);
-                        functionIds.add(fn.id);
+                        tableIds.add(ref.id);
                         tableProps.add(
                           TableProperties(
                             // Empty/"Series" falls back to the node name in
@@ -415,16 +446,9 @@ class PlotCanvas extends StatelessWidget {
                             showErrorBars: true,
                           ),
                         );
-                        tableNames.add(fn.name);
+                        tableNames.add(fn?.name ?? 'Series');
                       }
                     }
-
-                    final tableIds = [
-                      ...toPlot.map((t) => t.id),
-                      // Sampled function ids, aligned with the appended
-                      // series, so legend LaTeX toggles resolve like tables.
-                      ...functionIds,
-                    ];
                     final latexFields = <String>{};
                     final s = ProjectState.instance;
                     final graphNodeId = plotId;
@@ -1165,7 +1189,9 @@ class _MultiSeriesPlotPainter extends CustomPainter {
       Rect.fromLTWH(marginLeft, marginTop, plotWidth, plotHeight),
     );
 
-    for (var s = 0; s < xSeries.length; s++) {
+    // Paint back-to-front: the last Graph child is drawn first, so the
+    // first child ends up on top.
+    for (var s = xSeries.length - 1; s >= 0; s--) {
       final xs = xSeries[s];
       final ys = ySeries[s];
       if (xs.isEmpty || ys.isEmpty) continue;
