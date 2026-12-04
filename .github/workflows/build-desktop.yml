@@ -107,7 +107,7 @@ jobs:
             | sha256sum -c -
           chmod +x /tmp/appimagetool /tmp/appimage-runtime
 
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 appimagetool \
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool \
             --no-appstream --runtime-file /tmp/appimage-runtime \
             "$APP_DIR" "$DIST/PrimePlot-linux-x86_64.AppImage"
 
