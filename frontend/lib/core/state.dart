@@ -818,6 +818,11 @@ class ProjectState {
         activeTableProps.value = getTableProperties(nodeId: nodeId);
       } else if (node.nodeType == NodeType.function) {
         activeFunctionProps.value = getFunctionProperties(nodeId: nodeId);
+        if (plotId != null) {
+          // Keep the data grid on the previous table; only refresh the
+          // canvas set so this graph's sibling curves are available.
+          fetchTablesForGraph(plotId, syncActiveTable: false);
+        }
       } else if (node.nodeType == NodeType.shape) {
         activeShapeProps.value = getShapeProperties(nodeId: nodeId);
       }
@@ -936,17 +941,21 @@ class ProjectState {
   }
 
   /// Fetch tables for a graph from Rust and update activeTables.
-  void fetchTablesForGraph(String graphId) {
+  ///
+  /// When [syncActiveTable] is false the data grid keeps its current table;
+  /// only the canvas series set is refreshed (Function selection).
+  void fetchTablesForGraph(String graphId, {bool syncActiveTable = true}) {
     try {
       final tables = getTablesForGraph(graphId: graphId);
       activeTables.value = tables;
-      // Also set legacy activeTable to first table if present to avoid breaking
-      if (tables.isNotEmpty) {
-        activeTable.value = tables.first;
-        tableDisplayName.value = tables.first.name;
-      } else {
-        // Clear stale table from previous graph
-        activeTable.value = null;
+      if (syncActiveTable) {
+        if (tables.isNotEmpty) {
+          activeTable.value = tables.first;
+          tableDisplayName.value = tables.first.name;
+        } else {
+          // Clear stale table from previous graph
+          activeTable.value = null;
+        }
       }
     } catch (e) {
       // Keep previous state on error

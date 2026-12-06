@@ -215,10 +215,9 @@ class PlotCanvas extends StatelessWidget {
               );
             }
 
-            // Selection scope: a selected dataset previews all sibling
-            // curves of its graph (the selected one highlighted); function
-            // selection isolates that function; graph selection shows the
-            // whole plot.
+            // Selection scope: every sibling curve of the graph stays
+            // visible; a selected Table or Function is highlighted and the
+            // rest are dimmed. Graph selection shows everything normally.
             final st = ProjectState.instance;
             final plotId = st.activePlotId;
             final root = st.projectTree.value;
@@ -228,22 +227,22 @@ class PlotCanvas extends StatelessWidget {
                 : null;
             final selectDataset =
                 selectedNode?.nodeType == NodeType.dataset;
-            final activeTableId = selectDataset ? selectedId : null;
             final selectFunction =
                 selectedNode?.nodeType == NodeType.function;
+            final selectSeries = selectDataset || selectFunction;
+            final selectedSeriesId = selectSeries ? selectedId : null;
+            final canIsolate = selectDataset;
             final plotNode = (root != null && plotId != null)
                 ? st.findNodeById(root, plotId)
                 : null;
             final isolating =
                 selectDataset && st.isolateActiveCurve.value;
 
-            final toPlotScoped = selectFunction
-                ? const <DTODataTable>[]
-                : (tables.isNotEmpty
-                      ? tables
-                      : (primaryTable != null
-                            ? [primaryTable]
-                            : const <DTODataTable>[]));
+            final toPlotScoped = tables.isNotEmpty
+                ? tables
+                : (!selectFunction && primaryTable != null
+                      ? [primaryTable]
+                      : const <DTODataTable>[]);
             final seriesRefs = orderedGraphSeries(
               plotNode,
               toPlotScoped.map((t) => t.id),
@@ -513,7 +512,7 @@ class PlotCanvas extends StatelessWidget {
                                   tableIds: tableIds,
                                   formatKey: formatKey,
                                   transparentBackground: transparent,
-                                  activeTableId: activeTableId,
+                                  selectedSeriesId: selectedSeriesId,
                                   legendReservedRight: legendReserved,
                                 ),
                                 child: Container(),
@@ -537,7 +536,7 @@ class PlotCanvas extends StatelessWidget {
                           tableIds: tableIds,
                           formatKey: formatKey,
                           transparentBackground: transparent,
-                          activeTableId: activeTableId,
+                          selectedSeriesId: selectedSeriesId,
                           legendReservedRight: legendReserved,
                         ),
                         child: Container(),
@@ -569,9 +568,9 @@ class PlotCanvas extends StatelessWidget {
                       child: Stack(
                         children: [
                           canvas,
-                          // Curve visibility toggle — only meaningful with a
-                          // dataset selected (it targets that curve).
-                          if (activeTableId != null)
+                          // Curve visibility toggle — dataset-only (it targets
+                          // that curve and hides Functions while isolating).
+                          if (canIsolate && selectedId != null)
                             Positioned(
                               top: 6,
                               right: 38,
@@ -800,10 +799,10 @@ class _MultiSeriesPlotPainter extends CustomPainter {
   /// True skips the page fill (transparent figure export).
   final bool transparentBackground;
 
-  /// Selected dataset's table id (when a dataset is selected): its curve is
-  /// highlighted (full color, +0.75px stroke) and siblings are dimmed to
-  /// 45% alpha for preview. Null = render everything normally.
-  final String? activeTableId;
+  /// Selected Table or Function id: its curve is highlighted (full color,
+  /// +0.75px stroke) and siblings are dimmed to 45% alpha for preview.
+  /// Null = render everything normally.
+  final String? selectedSeriesId;
 
   /// Right-margin space reserved for an `Outside Right` legend; computed by
   /// the canvas from the same layout helper the legend drawing uses.
@@ -821,7 +820,7 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     this.tableIds = const [],
     this.formatKey = '._false',
     this.transparentBackground = false,
-    this.activeTableId,
+    this.selectedSeriesId,
     this.legendReservedRight = 0.0,
   });
 
@@ -1197,11 +1196,11 @@ class _MultiSeriesPlotPainter extends CustomPainter {
       if (xs.isEmpty || ys.isEmpty) continue;
 
       final props = s < tableProps.length ? tableProps[s] : null;
-      // Selection highlight: with a dataset selected, its curve draws
-      // prominently; the previewed siblings recede to 45% alpha.
+      // Selection highlight: with a Table or Function selected, its curve
+      // draws prominently; the previewed siblings recede to 45% alpha.
       final seriesId = s < tableIds.length ? tableIds[s] : null;
-      final isActive = activeTableId != null && seriesId == activeTableId;
-      final dimmed = activeTableId != null && !isActive;
+      final isActive = selectedSeriesId != null && seriesId == selectedSeriesId;
+      final dimmed = selectedSeriesId != null && !isActive;
       final lineColor = props != null
           ? _parseColor(props.lineColor, const Color(0xFF1F77B4))
           : const Color(0xFF1F77B4);
@@ -1649,7 +1648,7 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     if (transparentBackground != oldDelegate.transparentBackground) {
       return true;
     }
-    if (activeTableId != oldDelegate.activeTableId) return true;
+    if (selectedSeriesId != oldDelegate.selectedSeriesId) return true;
     if (tableProps.length != oldDelegate.tableProps.length) return true;
     if (tableNames.length != oldDelegate.tableNames.length) return true;
     for (var i = 0; i < tableProps.length; i++) {
