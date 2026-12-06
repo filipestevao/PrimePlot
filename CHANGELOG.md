@@ -4,10 +4,25 @@ All notable changes to PrimePlot will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.2.3] - 2026-12-05
+
+### Added
+- Selecting a Function now keeps the other Tables and Functions visible but dimmed, and highlights the selected curve like Table selection.
+
+### Changed
+- Graph child order now drives legend order and canvas stacking: the first Table or Function paints on top and appears first in the legend.
+- Selecting a Table now also keeps Functions visible but dimmed, for symmetry with Function selection.
+- Startup update check is enabled by default; it can be disabled in Settings → Advanced.
+- Linux AppImage now uses the host's GTK 3.24+ stack instead of bundling GTK and GLib.
+
+### Fixed
+- Linux AppImage on Wayland now follows the desktop's GTK cursor and icon themes (for example Breeze on KDE) instead of falling back to Adwaita.
+- Native GTK dialogs and theme integration in the AppImage now match the host desktop.
+
 ## [0.2.2] - 2026-11-28
 
 ### Fixed
-- Linux AppImage now uses the host's GTK and Wayland stack, restoring window state persistence and edge-resize cursors on KDE.
+- Linux AppImage now uses the native Wayland backend instead of forcing X11, restoring window state persistence and edge-resize cursors on KDE.
 - Window edge resizing and resize cursors on non-GNOME X11 window managers (such as Cinnamon, XFCE, and KDE X11).
 
 
