@@ -7,6 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `check_delimiter`, `escape_field`, `format_cell`, `locale_decimal`, `locale_delimiter`, `pick_xy`, `table_to_delimited`, `without_header`, `write_text`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `GraphXData`
 
 /// Exports one dataset. Delimiter `","`, `";"`, tab, or `"auto"`
 /// (locale rule: comma decimals pair with semicolons).
@@ -23,8 +24,9 @@ void exportTableCsv({
 );
 
 /// Exports all curves under a graph as one interleaved file:
-/// `X_<table>, Y_<table>, …` per dataset in tree order. Ragged tables are
-/// padded with empty cells.
+/// `X_<table>, Y_<table>, …` (or `Category_<table>, Y_<table>` for tables
+/// with a Text column) per dataset in tree order. Ragged tables are padded
+/// with empty cells.
 void exportGraphDataCsv({
   required String graphId,
   required String path,

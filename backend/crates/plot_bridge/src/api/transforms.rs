@@ -6,6 +6,7 @@
 //! wrapper refreshes state + dirty flag. NaN cells propagate (stay NaN).
 
 use crate::api::data::DTODataTable;
+use data_engine::table::ColumnRole as EngineColumnRole;
 
 /// Per-column summary statistics (finite values only, except `nan_count`).
 #[derive(Clone, Debug)]
@@ -27,7 +28,10 @@ fn column_mut(
     col_index: usize,
 ) -> Result<
     (
-        std::sync::MutexGuard<'static, std::collections::HashMap<String, data_engine::table::DataTable>>,
+        std::sync::MutexGuard<
+            'static,
+            std::collections::HashMap<String, data_engine::table::DataTable>,
+        >,
         usize,
     ),
     String,
@@ -36,14 +40,22 @@ fn column_mut(
     if !store.contains_key(table_id) {
         return Err(table_not_found(table_id));
     }
-    let len = store
-        .get(table_id)
-        .map(|t| t.columns.len())
-        .unwrap_or(0);
+    let len = store.get(table_id).map(|t| t.columns.len()).unwrap_or(0);
     if col_index >= len {
         return Err(format!("column index {col_index} out of range"));
     }
     Ok((store, col_index))
+}
+
+fn ensure_numeric_column(table_id: &str, col_index: usize) -> Result<(), String> {
+    let (store, idx) = column_mut(table_id, col_index)?;
+    if matches!(
+        store.get(table_id).unwrap().columns[idx].role,
+        EngineColumnRole::Text
+    ) {
+        return Err("numeric transforms are disabled for Text columns".to_string());
+    }
+    Ok(())
 }
 
 fn stats_of(data: &[f64]) -> ColumnStatistics {
@@ -79,6 +91,7 @@ fn map_column(
     col_index: usize,
     f: impl Fn(f64, usize) -> f64,
 ) -> Result<DTODataTable, String> {
+    ensure_numeric_column(table_id, col_index)?;
     let (mut store, idx) = column_mut(table_id, col_index)?;
     let table = store.get_mut(table_id).unwrap();
     let col = &mut table.columns[idx];
@@ -121,10 +134,8 @@ pub fn column_multiply_scalar(
 
 /// Maps finite values to [0, 1]. Errors on empty/constant columns.
 #[flutter_rust_bridge::frb(sync)]
-pub fn column_normalize(
-    table_id: String,
-    col_index: usize,
-) -> Result<DTODataTable, String> {
+pub fn column_normalize(table_id: String, col_index: usize) -> Result<DTODataTable, String> {
+    ensure_numeric_column(&table_id, col_index)?;
     let (store, idx) = column_mut(&table_id, col_index)?;
     let data = store.get(&table_id).unwrap().columns[idx].data.clone();
     drop(store);
@@ -163,6 +174,7 @@ pub fn preview_column_expression(
     col_index: usize,
     expr: String,
 ) -> Result<Vec<f64>, String> {
+    ensure_numeric_column(&table_id, col_index)?;
     let (store, idx) = column_mut(&table_id, col_index)?;
     let data = store.get(&table_id).unwrap().columns[idx].data.clone();
     drop(store);
@@ -182,7 +194,11 @@ pub fn preview_column_expression(
                 return f64::NAN;
             }
             let r = func(y, i as f64);
-            if r.is_finite() { r } else { f64::NAN }
+            if r.is_finite() {
+                r
+            } else {
+                f64::NAN
+            }
         })
         .collect())
 }
@@ -198,6 +214,7 @@ pub fn column_fill_linspace(
     if !start.is_finite() || !end.is_finite() {
         return Err("linspace bounds must be finite".to_string());
     }
+    ensure_numeric_column(&table_id, col_index)?;
     let (mut store, idx) = column_mut(&table_id, col_index)?;
     let table = store.get_mut(&table_id).unwrap();
     let n = table.columns[idx].data.len();
@@ -247,6 +264,11 @@ pub fn get_graph_statistics(graph_id: String) -> Vec<SeriesStatistics> {
     let store = crate::api::project::lock_table_store();
     let mut out = Vec::new();
 
+    enum XSource<'a> {
+        Column(&'a [f64]),
+        Index,
+    }
+
     fn find<'a>(
         node: &'a data_engine::ProjectNode,
         target: &str,
@@ -274,36 +296,64 @@ pub fn get_graph_statistics(graph_id: String) -> Vec<SeriesStatistics> {
             Some(t) => t,
             None => continue,
         };
-        let xcol = table
-            .columns
-            .iter()
-            .find(|c| matches!(c.role, EngineColumnRole::X))
-            .or(table.columns.first());
         let ycol = table
             .columns
             .iter()
             .find(|c| matches!(c.role, EngineColumnRole::Y))
             .or(table.columns.get(1).or(table.columns.first()));
-        let (xcol, ycol) = match (xcol, ycol) {
-            (Some(x), Some(y)) => (x, y),
-            _ => continue,
+        let ycol = match ycol {
+            Some(y) => y,
+            None => continue,
         };
-        let len = xcol.data.len().min(ycol.data.len());
+        let xcol = table
+            .columns
+            .iter()
+            .find(|c| matches!(c.role, EngineColumnRole::X));
+        let text_x = table
+            .columns
+            .iter()
+            .find(|c| matches!(c.role, EngineColumnRole::Text));
+        let (len, xsource) = if let Some(x) = xcol {
+            (x.data.len().min(ycol.data.len()), XSource::Column(&x.data))
+        } else if let Some(t) = text_x {
+            // Categorical `[Text, Y]` tables use 1-based row indices for the
+            // X extent so the statistics HUD still reports Y ranges.
+            (t.text_data.len().min(ycol.data.len()), XSource::Index)
+        } else if let Some(first) = table.columns.first() {
+            (
+                first.data.len().min(ycol.data.len()),
+                XSource::Column(&first.data),
+            )
+        } else {
+            continue;
+        };
         let mut min_x = f64::INFINITY;
         let mut max_x = f64::NEG_INFINITY;
         let mut min_y = f64::INFINITY;
         let mut max_y = f64::NEG_INFINITY;
         let mut n = 0usize;
         for i in 0..len {
-            let (x, y) = (xcol.data[i], ycol.data[i]);
+            let x = match xsource {
+                XSource::Column(xs) => xs[i],
+                XSource::Index => (i + 1) as f64,
+            };
+            let y = ycol.data[i];
             if !x.is_finite() || !y.is_finite() {
                 continue;
             }
             n += 1;
-            if x < min_x { min_x = x; }
-            if x > max_x { max_x = x; }
-            if y < min_y { min_y = y; }
-            if y > max_y { max_y = y; }
+            if x < min_x {
+                min_x = x;
+            }
+            if x > max_x {
+                max_x = x;
+            }
+            if y < min_y {
+                min_y = y;
+            }
+            if y > max_y {
+                max_y = y;
+            }
         }
         if n == 0 {
             continue;
@@ -324,8 +374,8 @@ pub fn get_graph_statistics(graph_id: String) -> Vec<SeriesStatistics> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use data_engine::table::{DataColumn, DataTable as EngineDataTable};
     use data_engine::table::ColumnRole as EngineColumnRole;
+    use data_engine::table::{DataColumn, DataTable as EngineDataTable};
 
     fn seed() {
         let mut t = EngineDataTable::new("tr_1", "T");
@@ -333,14 +383,15 @@ mod tests {
             name: "X".to_string(),
             role: EngineColumnRole::X,
             data: vec![0.0, 1.0, 2.0, 3.0],
+            text_data: Vec::new(),
         });
         t.add_column(DataColumn {
             name: "mV".to_string(),
             role: EngineColumnRole::Y,
             data: vec![1000.0, 2000.0, f64::NAN, 4000.0],
+            text_data: Vec::new(),
         });
-        crate::api::project::lock_table_store()
-            .insert("tr_1".to_string(), t);
+        crate::api::project::lock_table_store().insert("tr_1".to_string(), t);
     }
 
     fn col(table: &str, idx: usize) -> Vec<f64> {
@@ -418,7 +469,11 @@ mod tests {
 
         let mut root = EngineProjectNode::new("root_1", "W", EngineNodeType::Folder);
         let mut graph = EngineProjectNode::new("g_stats", "G", EngineNodeType::Plot);
-        graph.add_child(EngineProjectNode::new("t_stats", "Curve", EngineNodeType::Dataset));
+        graph.add_child(EngineProjectNode::new(
+            "t_stats",
+            "Curve",
+            EngineNodeType::Dataset,
+        ));
         root.add_child(graph);
         crate::api::project::restore_tree_engine(root);
 
@@ -427,11 +482,13 @@ mod tests {
             name: "X".to_string(),
             role: EngineColumnRole::X,
             data: vec![0.0, 1.0, f64::NAN],
+            text_data: Vec::new(),
         });
         t.add_column(DataColumn {
             name: "Y".to_string(),
             role: EngineColumnRole::Y,
             data: vec![10.0, 20.0, 30.0],
+            text_data: Vec::new(),
         });
         crate::api::project::lock_table_store().insert("t_stats".to_string(), t);
 
@@ -441,6 +498,81 @@ mod tests {
         assert_eq!((stats[0].min_y, stats[0].max_y), (10.0, 20.0));
         assert_eq!(stats[0].n_points, 2); // NaN row excluded
         assert!(get_graph_statistics("missing".to_string()).is_empty());
+
+        crate::api::project::restore_tree_engine(saved_tree);
+        crate::api::project::restore_tables_engine(saved_tables);
+    }
+
+    #[test]
+    fn text_columns_reject_numeric_transforms() {
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved = crate::api::project::snapshot_tables_engine();
+        let mut t = EngineDataTable::new("tr_text", "Text");
+        t.add_column(DataColumn {
+            name: "Category".to_string(),
+            role: EngineColumnRole::Text,
+            data: vec![f64::NAN, f64::NAN],
+            text_data: vec!["Apples".to_string(), "Bananas".to_string()],
+        });
+        t.add_column(DataColumn {
+            name: "Value".to_string(),
+            role: EngineColumnRole::Y,
+            data: vec![12.0, 19.0],
+            text_data: Vec::new(),
+        });
+        crate::api::project::lock_table_store().insert("tr_text".to_string(), t);
+
+        assert!(column_add_scalar("tr_text".to_string(), 0, 1.0).is_err());
+        assert!(column_multiply_scalar("tr_text".to_string(), 0, 2.0).is_err());
+        assert!(column_normalize("tr_text".to_string(), 0).is_err());
+        assert!(column_apply_expression("tr_text".to_string(), 0, "y * 2".to_string()).is_err());
+        assert!(preview_column_expression("tr_text".to_string(), 0, "y".to_string()).is_err());
+        assert!(column_fill_linspace("tr_text".to_string(), 0, 0.0, 1.0).is_err());
+        // Numeric columns still work.
+        assert!(column_add_scalar("tr_text".to_string(), 1, 1.0).is_ok());
+
+        crate::api::project::restore_tables_engine(saved);
+    }
+
+    #[test]
+    fn graph_statistics_support_text_categories() {
+        use data_engine::NodeType as EngineNodeType;
+        use data_engine::ProjectNode as EngineProjectNode;
+
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tree = crate::api::project::snapshot_tree_engine();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+
+        let mut root = EngineProjectNode::new("root_1", "W", EngineNodeType::Folder);
+        let mut graph = EngineProjectNode::new("g_text_stats", "G", EngineNodeType::Plot);
+        graph.add_child(EngineProjectNode::new(
+            "t_text_stats",
+            "Categories",
+            EngineNodeType::Dataset,
+        ));
+        root.add_child(graph);
+        crate::api::project::restore_tree_engine(root);
+
+        let mut t = EngineDataTable::new("t_text_stats", "Categories");
+        t.add_column(DataColumn {
+            name: "Category".to_string(),
+            role: EngineColumnRole::Text,
+            data: vec![f64::NAN, f64::NAN, f64::NAN],
+            text_data: vec!["A".to_string(), "B".to_string(), "C".to_string()],
+        });
+        t.add_column(DataColumn {
+            name: "Value".to_string(),
+            role: EngineColumnRole::Y,
+            data: vec![7.0, f64::NAN, 19.0],
+            text_data: Vec::new(),
+        });
+        crate::api::project::lock_table_store().insert("t_text_stats".to_string(), t);
+
+        let stats = get_graph_statistics("g_text_stats".to_string());
+        assert_eq!(stats.len(), 1);
+        assert_eq!(stats[0].n_points, 2);
+        assert_eq!((stats[0].min_x, stats[0].max_x), (1.0, 3.0));
+        assert_eq!((stats[0].min_y, stats[0].max_y), (7.0, 19.0));
 
         crate::api::project::restore_tree_engine(saved_tree);
         crate::api::project::restore_tables_engine(saved_tables);

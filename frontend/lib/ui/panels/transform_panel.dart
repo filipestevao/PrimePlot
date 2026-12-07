@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import '../../core/state.dart';
 import '../../core/number_format.dart';
 import '../../core/theme.dart';
+import '../../src/rust/api/data.dart';
 import '../../src/rust/api/transforms.dart' as tr;
 import '../components/panel_container.dart';
 import '../components/prime_number_field.dart';
@@ -39,7 +40,7 @@ class TransformPanel extends StatelessWidget {
         }
         final col = table.columns[sel.colIndex];
         final rows = table.columns
-            .map((c) => c.data.length)
+            .map((c) => math.max(c.data.length, c.textData.length))
             .fold(0, (a, b) => math.max(a, b));
         return PanelContainer(
           title: 'Transform',
@@ -66,6 +67,8 @@ class TransformPanel extends StatelessWidget {
               colIndex: sel.colIndex,
               colName: col.name,
               rowCount: rows,
+              role: col.role,
+              textData: col.textData,
             ),
           ),
         );
@@ -79,6 +82,8 @@ class ColumnTransformForm extends StatefulWidget {
   final int colIndex;
   final String colName;
   final int rowCount;
+  final DTOColumnRole role;
+  final List<String> textData;
 
   const ColumnTransformForm({
     super.key,
@@ -86,6 +91,8 @@ class ColumnTransformForm extends StatefulWidget {
     required this.colIndex,
     required this.colName,
     required this.rowCount,
+    required this.role,
+    required this.textData,
   });
 
   @override
@@ -106,8 +113,20 @@ class _ColumnTransformFormState extends State<ColumnTransformForm> {
   @override
   void initState() {
     super.initState();
-    _reloadStats();
-    _reloadPreview();
+    if (widget.role != DTOColumnRole.text) {
+      _reloadStats();
+      _reloadPreview();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ColumnTransformForm oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.role != widget.role &&
+        widget.role != DTOColumnRole.text) {
+      _reloadStats();
+      _reloadPreview();
+    }
   }
 
   @override
@@ -175,21 +194,89 @@ class _ColumnTransformFormState extends State<ColumnTransformForm> {
     _reloadPreview();
   }
 
+  Widget _nameHeader() {
+    return Text(
+      widget.colName,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: PrimeTheme.textPrimary,
+      ),
+    );
+  }
+
+  Widget _textInfoCard() {
+    final values = widget.textData
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final unique = values.toSet().length;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: PrimeTheme.searchBarBackground,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: PrimeTheme.borderSide),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.text_fields,
+                  size: 14, color: Color(0xFF2DD4BF)),
+              const SizedBox(width: 6),
+              Text(
+                'Text column',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: PrimeTheme.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${values.length} non-empty entries · $unique unique categories',
+            style: TextStyle(
+              fontSize: 11,
+              color: PrimeTheme.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Numeric transforms are disabled for Text columns.',
+            style: TextStyle(
+              fontSize: 11,
+              color: PrimeTheme.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.role == DTOColumnRole.text) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _nameHeader(),
+          const SizedBox(height: 8),
+          _textInfoCard(),
+        ],
+      );
+    }
     final st = ProjectState.instance;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          widget.colName,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: PrimeTheme.textPrimary,
-          ),
-        ),
+        _nameHeader(),
         const SizedBox(height: 8),
               _sectionLabel('Quick operations'),
               Wrap(

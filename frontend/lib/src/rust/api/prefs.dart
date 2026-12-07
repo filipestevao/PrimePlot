@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `default_decimal_separator`, `default_theme`, `get_config_dir`, `get_prefs_path`
+// These functions are ignored because they are not marked as `pub`: `default_check_for_updates`, `default_decimal_separator`, `default_theme`, `get_config_dir`, `get_prefs_path`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`
 
 /// Validated decimal separator (anything else falls back to dot).

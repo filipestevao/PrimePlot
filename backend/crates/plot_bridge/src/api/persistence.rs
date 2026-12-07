@@ -20,8 +20,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 
 use data_engine::table::{
-    ColumnRole as EngineColumnRole, DataColumn as EngineDataColumn,
-    DataTable as EngineDataTable,
+    ColumnRole as EngineColumnRole, DataColumn as EngineDataColumn, DataTable as EngineDataTable,
 };
 use data_engine::ProjectNode as EngineProjectNode;
 use serde::{Deserialize, Serialize};
@@ -177,13 +176,18 @@ pub(crate) fn table_to_csv(table: &EngineDataTable) -> String {
     out.push_str(&header.join(","));
     out.push('\n');
     // Rows
-    let row_count = table.columns.iter().map(|c| c.data.len()).max().unwrap_or(0);
+    let row_count = table.row_count();
     for r in 0..row_count {
         let row: Vec<String> = table
             .columns
             .iter()
             .map(|c| {
-                if r < c.data.len() {
+                if matches!(c.role, EngineColumnRole::Text) {
+                    c.text_data
+                        .get(r)
+                        .map(|s| escape_csv_field(s))
+                        .unwrap_or_default()
+                } else if r < c.data.len() {
                     format_cell(c.data[r])
                 } else {
                     String::new()
@@ -230,7 +234,9 @@ pub(crate) fn csv_to_table(
     }
 
     let col_count = names_roles.len();
+    let roles: Vec<EngineColumnRole> = names_roles.iter().map(|(_, role)| role.clone()).collect();
     let mut col_data: Vec<Vec<f64>> = vec![Vec::new(); col_count];
+    let mut col_text: Vec<Vec<String>> = vec![Vec::new(); col_count];
     for line in lines {
         if line.trim().is_empty() {
             continue;
@@ -238,16 +244,27 @@ pub(crate) fn csv_to_table(
         let cells = split_csv_line(line);
         for ci in 0..col_count {
             let cell = cells.get(ci).map(|s| s.as_str()).unwrap_or("");
-            col_data[ci].push(parse_cell(cell));
+            if matches!(roles[ci], EngineColumnRole::Text) {
+                col_text[ci].push(cell.to_string());
+                col_data[ci].push(f64::NAN);
+            } else {
+                col_data[ci].push(parse_cell(cell));
+            }
         }
     }
 
     let mut table = EngineDataTable::new(table_id, table_name);
     for (i, (name, role)) in names_roles.into_iter().enumerate() {
+        let text_data = if matches!(role, EngineColumnRole::Text) {
+            std::mem::take(&mut col_text[i])
+        } else {
+            Vec::new()
+        };
         table.add_column(EngineDataColumn {
             name,
             role,
             data: std::mem::take(&mut col_data[i]),
+            text_data,
         });
     }
     Ok(table)
@@ -279,8 +296,8 @@ fn write_json_file<W: Write + std::io::Seek>(
         .unix_permissions(0o644);
     zip.start_file(name, options)
         .map_err(|e| format!("zip start '{name}': {e}"))?;
-    let json = serde_json::to_string_pretty(value)
-        .map_err(|e| format!("serialize '{name}': {e}"))?;
+    let json =
+        serde_json::to_string_pretty(value).map_err(|e| format!("serialize '{name}': {e}"))?;
     zip.write_all(json.as_bytes())
         .map_err(|e| format!("zip write '{name}': {e}"))?;
     Ok(())
@@ -350,17 +367,12 @@ pub(crate) fn save_project_to_zip(path: &str) -> Result<(), String> {
     let function_props = crate::api::properties::snapshot_function_props();
     let shape_props = crate::api::properties::snapshot_shape_props();
 
-    let file =
-        File::create(path).map_err(|e| format!("create archive '{path}': {e}"))?;
+    let file = File::create(path).map_err(|e| format!("create archive '{path}': {e}"))?;
     let mut zip = zip::ZipWriter::new(file);
 
     write_json_file(&mut zip, "manifest.json", &ProjectManifest::new_now())?;
     write_json_file(&mut zip, "project_tree.json", &tree)?;
-    write_json_file(
-        &mut zip,
-        "properties/folder_properties.json",
-        &folder_props,
-    )?;
+    write_json_file(&mut zip, "properties/folder_properties.json", &folder_props)?;
     write_json_file(&mut zip, "properties/graph_properties.json", &graph_props)?;
     write_json_file(&mut zip, "properties/table_properties.json", &table_props)?;
     write_json_file(
@@ -389,8 +401,7 @@ pub(crate) fn save_project_to_zip(path: &str) -> Result<(), String> {
 /// On failure the in-memory state is left untouched.
 pub(crate) fn load_project_from_zip(path: &str) -> Result<EngineProjectNode, String> {
     let file = File::open(path).map_err(|e| format!("open archive '{path}': {e}"))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("open zip '{path}': {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("open zip '{path}': {e}"))?;
 
     let manifest: ProjectManifest = read_json_file(&mut archive, "manifest.json")?;
     if manifest.format_version > BUNDLE_FORMAT_VERSION {
@@ -490,11 +501,13 @@ pub fn new_project() -> crate::api::project::ProjectNode {
         name: "Col 1".to_string(),
         role: ColumnRole::X,
         data: Vec::new(),
+        text_data: Vec::new(),
     });
     initial.add_column(DataColumn {
         name: "Col 2".to_string(),
         role: ColumnRole::Y,
         data: Vec::new(),
+        text_data: Vec::new(),
     });
     tables.insert("table_1".to_string(), initial);
     crate::api::project::restore_tables_engine(tables);
@@ -513,16 +526,19 @@ mod tests {
             name: "Position".to_string(),
             role: EngineColumnRole::X,
             data: vec![0.0, 1.5, f64::NAN],
+            text_data: Vec::new(),
         });
         t.add_column(EngineDataColumn {
             name: "Intensity".to_string(),
             role: EngineColumnRole::Y,
             data: vec![10.0, 20.0, 30.0],
+            text_data: Vec::new(),
         });
         t.add_column(EngineDataColumn {
             name: "Err".to_string(),
             role: EngineColumnRole::YError,
             data: vec![0.1, 0.2, 0.3],
+            text_data: Vec::new(),
         });
         t
     }
@@ -531,7 +547,10 @@ mod tests {
     fn csv_round_trip_preserves_roles_names_and_nan() {
         let t = sample_table();
         let csv = table_to_csv(&t);
-        assert!(csv.contains("Position[X]"), "header must carry roles:\n{csv}");
+        assert!(
+            csv.contains("Position[X]"),
+            "header must carry roles:\n{csv}"
+        );
         assert!(csv.contains("Intensity[Y]"));
         assert!(csv.contains("Err[YError]"));
         let back = csv_to_table("table_101", "Sample", &csv).unwrap();
@@ -551,6 +570,7 @@ mod tests {
             name: "Foo[X]".to_string(),
             role: EngineColumnRole::Y,
             data: vec![1.0],
+            text_data: Vec::new(),
         });
         let csv = table_to_csv(&t);
         assert!(csv.contains("Foo[X][Y]"), "unexpected csv:\n{csv}");
@@ -566,11 +586,13 @@ mod tests {
             name: "A, B \"quoted\"".to_string(),
             role: EngineColumnRole::X,
             data: vec![1.0, 2.0],
+            text_data: Vec::new(),
         });
         t.add_column(EngineDataColumn {
             name: "Y".to_string(),
             role: EngineColumnRole::Y,
             data: vec![3.0, 4.0],
+            text_data: Vec::new(),
         });
         let csv = table_to_csv(&t);
         let back = csv_to_table("t2", "Quoted", &csv).unwrap();
@@ -584,8 +606,7 @@ mod tests {
         use data_engine::NodeType as EngineNodeType;
 
         // Arrange: build a small project in global state.
-        let mut root =
-            EngineProjectNode::new("root_1", "Workspace", EngineNodeType::Folder);
+        let mut root = EngineProjectNode::new("root_1", "Workspace", EngineNodeType::Folder);
         let mut graph = EngineProjectNode::new("graph_1", "Graph", EngineNodeType::Plot);
         graph.add_child(EngineProjectNode::new(
             "table_101",
@@ -628,6 +649,88 @@ mod tests {
 
         std::fs::remove_file(&path).ok();
     }
+
+    #[test]
+    fn csv_text_columns_round_trip_commas_quotes_and_unicode() {
+        let mut t = EngineDataTable::new("text_csv", "Text CSV");
+        t.add_column(EngineDataColumn {
+            name: "Category".to_string(),
+            role: EngineColumnRole::Text,
+            data: vec![f64::NAN, f64::NAN, f64::NAN],
+            text_data: vec![
+                "Apples, red".to_string(),
+                "Bánánas \"quoted\"".to_string(),
+                String::new(),
+            ],
+        });
+        t.add_column(EngineDataColumn {
+            name: "Value".to_string(),
+            role: EngineColumnRole::Y,
+            data: vec![1.0, 2.0, 3.0],
+            text_data: Vec::new(),
+        });
+
+        let csv = table_to_csv(&t);
+        assert!(csv.contains("Category[Text]"));
+        let back = csv_to_table("text_csv", "Text CSV", &csv).unwrap();
+        assert!(matches!(back.columns[0].role, EngineColumnRole::Text));
+        assert_eq!(back.columns[0].text_data, t.columns[0].text_data);
+        assert!(back.columns[0].data.iter().all(|v| v.is_nan()));
+        assert_eq!(back.columns[1].data, vec![1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn zip_round_trip_preserves_text_columns() {
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        use data_engine::NodeType as EngineNodeType;
+
+        let mut root = EngineProjectNode::new("root_1", "Workspace", EngineNodeType::Folder);
+        let mut graph = EngineProjectNode::new("graph_1", "Graph", EngineNodeType::Plot);
+        graph.add_child(EngineProjectNode::new(
+            "table_text",
+            "Categories",
+            EngineNodeType::Dataset,
+        ));
+        root.add_child(graph);
+        crate::api::project::restore_tree_engine(root);
+
+        let mut t = EngineDataTable::new("table_text", "Categories");
+        t.add_column(EngineDataColumn {
+            name: "Category".to_string(),
+            role: EngineColumnRole::Text,
+            data: vec![f64::NAN, f64::NAN],
+            text_data: vec!["Apples, red".to_string(), "Bánánas".to_string()],
+        });
+        t.add_column(EngineDataColumn {
+            name: "Value".to_string(),
+            role: EngineColumnRole::Y,
+            data: vec![12.0, 19.0],
+            text_data: Vec::new(),
+        });
+        crate::api::project::restore_tables_engine(HashMap::from([("table_text".to_string(), t)]));
+
+        let path = format!(
+            "{}/primeplot_text_test_{}.primeplot",
+            std::env::temp_dir().display(),
+            std::process::id()
+        );
+        save_project_to_zip(&path).expect("save must succeed");
+        crate::api::project::restore_tables_engine(HashMap::new());
+        load_project_from_zip(&path).expect("load must succeed");
+
+        let restored = crate::api::project::snapshot_tables_engine();
+        let t = restored.get("table_text").expect("text table restored");
+        assert!(matches!(t.columns[0].role, EngineColumnRole::Text));
+        assert_eq!(
+            t.columns[0].text_data,
+            vec!["Apples, red".to_string(), "Bánánas".to_string()]
+        );
+        assert!(t.columns[0].data.iter().all(|v| v.is_nan()));
+        assert_eq!(t.columns[1].data, vec![12.0, 19.0]);
+
+        std::fs::remove_file(&path).ok();
+    }
+
     #[test]
     fn phase5_properties_round_trip_through_zip() {
         let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
@@ -635,8 +738,7 @@ mod tests {
 
         // Arrange: one graph with a table and a function so every Phase 5
         // property family (graph LaTeX/legend/axis + node LaTeX) is saved.
-        let mut root =
-            EngineProjectNode::new("root_p5", "Workspace", EngineNodeType::Folder);
+        let mut root = EngineProjectNode::new("root_p5", "Workspace", EngineNodeType::Folder);
         let mut graph = EngineProjectNode::new("graph_p5", "Graph", EngineNodeType::Plot);
         graph.add_child(EngineProjectNode::new(
             "table_p5",
@@ -716,10 +818,7 @@ mod tests {
         assert_eq!(restored.legend_font_size, 16.5);
         assert!((restored.legend_opacity - 0.35).abs() < f64::EPSILON);
         assert!(!restored.legend_show_border);
-        assert_eq!(
-            restored.legend_border_color.as_deref(),
-            Some("#112233")
-        );
+        assert_eq!(restored.legend_border_color.as_deref(), Some("#112233"));
         assert_eq!(
             restored.legend_background_color.as_deref(),
             Some("#00000000")
@@ -734,5 +833,4 @@ mod tests {
 
         std::fs::remove_file(&path).ok();
     }
-
 }

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'data.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `column_mut`, `map_column`, `stats_of`, `table_not_found`
+// These functions are ignored because they are not marked as `pub`: `column_mut`, `ensure_numeric_column`, `map_column`, `stats_of`, `table_not_found`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
 
 /// `y_i = y_i + value`.

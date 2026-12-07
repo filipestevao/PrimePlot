@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `detect_delimiter`, `normalise_cell`, `row_is_header`
+// These functions are ignored because they are not marked as `pub`: `detect_delimiter`, `normalise_cell_opt`, `normalise_cell`, `row_is_header`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 /// Fetches a high-performance mock scientific dataset from the core math engine.
@@ -41,7 +41,10 @@ DTODataTable getInitialTableData() =>
 /// - Blank cells become f64::NAN (empty cell sentinel).
 /// - Decimal normalisation handles European and US formats automatically.
 /// - If the first row is all non-numeric, it is treated as column headers.
-/// - Column roles: col 0 → X, col 1 → Y, rest → Y.
+/// - A column with any non-numeric non-empty cell becomes `Text`; its raw
+///   values are stored in `text_data` (empty cells stay empty).
+/// - Column roles: a leading `Text` column stays `Text` and numeric columns
+///   become `Y`; otherwise col 0 → X, numeric columns → Y.
 DTODataTable parseClipboardTable({required String raw}) =>
     RustLib.instance.api.crateApiDataParseClipboardTable(raw: raw);
 
@@ -57,17 +60,23 @@ class DTODataColumn {
   final String name;
   final DTOColumnRole role;
 
-  /// f64::NAN encodes an empty cell. The Flutter side checks `value.isNaN`.
+  /// f64::NAN encodes an empty numeric cell. The Flutter side checks
+  /// `value.isNaN`.
   final Float64List data;
+
+  /// Raw labels for `DTOColumnRole::Text` columns; empty for numeric ones.
+  final List<String> textData;
 
   const DTODataColumn({
     required this.name,
     required this.role,
     required this.data,
+    required this.textData,
   });
 
   @override
-  int get hashCode => name.hashCode ^ role.hashCode ^ data.hashCode;
+  int get hashCode =>
+      name.hashCode ^ role.hashCode ^ data.hashCode ^ textData.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -76,7 +85,8 @@ class DTODataColumn {
           runtimeType == other.runtimeType &&
           name == other.name &&
           role == other.role &&
-          data == other.data;
+          data == other.data &&
+          textData == other.textData;
 }
 
 class DTODataTable {

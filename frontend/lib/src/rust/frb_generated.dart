@@ -2650,12 +2650,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DTODataColumn dco_decode_dto_data_column(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return DTODataColumn(
       name: dco_decode_String(arr[0]),
       role: dco_decode_dto_column_role(arr[1]),
       data: dco_decode_list_prim_f_64_strict(arr[2]),
+      textData: dco_decode_list_String(arr[3]),
     );
   }
 
@@ -3085,7 +3086,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_role = sse_decode_dto_column_role(deserializer);
     var var_data = sse_decode_list_prim_f_64_strict(deserializer);
-    return DTODataColumn(name: var_name, role: var_role, data: var_data);
+    var var_textData = sse_decode_list_String(deserializer);
+    return DTODataColumn(
+      name: var_name,
+      role: var_role,
+      data: var_data,
+      textData: var_textData,
+    );
   }
 
   @protected
@@ -3624,6 +3631,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_dto_column_role(self.role, serializer);
     sse_encode_list_prim_f_64_strict(self.data, serializer);
+    sse_encode_list_String(self.textData, serializer);
   }
 
   @protected

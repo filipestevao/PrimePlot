@@ -43,12 +43,14 @@ impl From<EngineProjectNode> for ProjectNode {
     }
 }
 
-use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::collections::HashMap;
+use crate::api::data::{DTOColumnRole, DTODataTable};
 use crate::api::sync::lock_or_recover;
-use data_engine::table::{DataTable as EngineDataTable, DataColumn as EngineDataColumn, ColumnRole as EngineColumnRole};
-use crate::api::data::{DTODataTable, DTOColumnRole};
+use data_engine::table::{
+    ColumnRole as EngineColumnRole, DataColumn as EngineDataColumn, DataTable as EngineDataTable,
+};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 static PROJECT_STATE: OnceLock<Mutex<EngineProjectNode>> = OnceLock::new();
 static NEXT_ID: AtomicUsize = AtomicUsize::new(100);
@@ -58,7 +60,11 @@ pub(crate) fn get_state() -> &'static Mutex<EngineProjectNode> {
         let mut root = EngineProjectNode::new("root_1", "Workspace", EngineNodeType::Folder);
         let mut project = EngineProjectNode::new("project_1", "Project", EngineNodeType::Folder);
         let mut graph = EngineProjectNode::new("graph_1", "Graph", EngineNodeType::Plot);
-        graph.add_child(EngineProjectNode::new("table_1", "Table", EngineNodeType::Dataset));
+        graph.add_child(EngineProjectNode::new(
+            "table_1",
+            "Table",
+            EngineNodeType::Dataset,
+        ));
         project.add_child(graph);
         root.add_child(project);
 
@@ -121,11 +127,13 @@ pub fn add_project_node(parent_id: String, name: String, node_type: NodeType) ->
             name: "Col 1".to_string(),
             role: EngineColumnRole::X,
             data: Vec::new(),
+            text_data: Vec::new(),
         });
         table.add_column(EngineDataColumn {
             name: "Col 2".to_string(),
             role: EngineColumnRole::Y,
             data: Vec::new(),
+            text_data: Vec::new(),
         });
         let mut store = lock_or_recover(get_table_store());
         store.insert(new_id.clone(), table);
@@ -134,8 +142,7 @@ pub fn add_project_node(parent_id: String, name: String, node_type: NodeType) ->
         // already used by dataset + function siblings under the graph.
         let ds = dataset_ids_in_order(&state, &parent_id);
         let fs = function_ids_in_order(&state, &parent_id);
-        let color =
-            crate::api::palettes::next_combined_color(ds.as_deref(), fs.as_deref());
+        let color = crate::api::palettes::next_combined_color(ds.as_deref(), fs.as_deref());
         crate::api::palettes::init_curve_props(&new_id, &name, color);
     }
 
@@ -143,8 +150,7 @@ pub fn add_project_node(parent_id: String, name: String, node_type: NodeType) ->
     if let NodeType::Function = node_type {
         let ds = dataset_ids_in_order(&state, &parent_id);
         let fs = function_ids_in_order(&state, &parent_id);
-        let color =
-            crate::api::palettes::next_combined_color(ds.as_deref(), fs.as_deref());
+        let color = crate::api::palettes::next_combined_color(ds.as_deref(), fs.as_deref());
         crate::api::palettes::init_function_props(&new_id, &name, color);
     }
 
@@ -187,7 +193,11 @@ pub fn rename_project_node(node_id: String, new_name: String) -> ProjectNode {
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn reorder_project_children(parent_id: String, old_index: usize, new_index: usize) -> ProjectNode {
+pub fn reorder_project_children(
+    parent_id: String,
+    old_index: usize,
+    new_index: usize,
+) -> ProjectNode {
     let mut state = lock_or_recover(get_state());
     state.reorder_children(&parent_id, old_index, new_index);
     state.clone().into()
@@ -258,7 +268,12 @@ pub(crate) fn dto_to_engine_table(dto: DTODataTable) -> EngineDataTable {
             DTOColumnRole::YError => EngineColumnRole::YError,
             DTOColumnRole::Text => EngineColumnRole::Text,
         };
-        et.add_column(EngineDataColumn { name: col.name, role, data: col.data });
+        et.add_column(EngineDataColumn {
+            name: col.name,
+            role,
+            data: col.data,
+            text_data: col.text_data,
+        });
     }
     et
 }
@@ -266,7 +281,10 @@ pub(crate) fn dto_to_engine_table(dto: DTODataTable) -> EngineDataTable {
 #[flutter_rust_bridge::frb(sync)]
 pub fn save_table(table_id: String, columns: Vec<crate::api::data::DTODataColumn>) {
     let mut store = lock_or_recover(get_table_store());
-    let name = store.get(&table_id).map(|t| t.name.clone()).unwrap_or_default();
+    let name = store
+        .get(&table_id)
+        .map(|t| t.name.clone())
+        .unwrap_or_default();
     let mut et = EngineDataTable::new(&table_id, &name);
     for col in columns {
         let role = match col.role {
@@ -276,7 +294,12 @@ pub fn save_table(table_id: String, columns: Vec<crate::api::data::DTODataColumn
             DTOColumnRole::YError => EngineColumnRole::YError,
             DTOColumnRole::Text => EngineColumnRole::Text,
         };
-        et.add_column(EngineDataColumn { name: col.name, role, data: col.data });
+        et.add_column(EngineDataColumn {
+            name: col.name,
+            role,
+            data: col.data,
+            text_data: col.text_data,
+        });
     }
     store.insert(table_id, et);
 }
@@ -316,12 +339,20 @@ pub fn add_column(
         return Err("column name must not be empty".to_string());
     }
     let mut store = lock_or_recover(get_table_store());
-    let table = store.get_mut(&table_id).ok_or_else(|| table_not_found(&table_id))?;
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
     let rows = table.row_count();
+    let is_text = matches!(role, EngineColumnRole::Text);
     table.add_column(EngineDataColumn {
         name: clean.to_string(),
         role,
         data: vec![f64::NAN; rows],
+        text_data: if is_text {
+            vec![String::new(); rows]
+        } else {
+            Vec::new()
+        },
     });
     Ok(table.clone().into())
 }
@@ -333,7 +364,9 @@ pub fn remove_column(
     col_index: usize,
 ) -> Result<crate::api::data::DTODataTable, String> {
     let mut store = lock_or_recover(get_table_store());
-    let table = store.get_mut(&table_id).ok_or_else(|| table_not_found(&table_id))?;
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
     table.remove_column(col_index)?;
     Ok(table.clone().into())
 }
@@ -345,7 +378,9 @@ pub fn rename_column(
     new_name: String,
 ) -> Result<crate::api::data::DTODataTable, String> {
     let mut store = lock_or_recover(get_table_store());
-    let table = store.get_mut(&table_id).ok_or_else(|| table_not_found(&table_id))?;
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
     table.rename_column(col_index, &new_name)?;
     Ok(table.clone().into())
 }
@@ -358,7 +393,9 @@ pub fn set_column_role(
 ) -> Result<crate::api::data::DTODataTable, String> {
     let role = parse_engine_role(&role)?;
     let mut store = lock_or_recover(get_table_store());
-    let table = store.get_mut(&table_id).ok_or_else(|| table_not_found(&table_id))?;
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
     table.set_column_role(col_index, role)?;
     Ok(table.clone().into())
 }
@@ -370,7 +407,9 @@ pub fn reorder_column(
     new_index: usize,
 ) -> Result<crate::api::data::DTODataTable, String> {
     let mut store = lock_or_recover(get_table_store());
-    let table = store.get_mut(&table_id).ok_or_else(|| table_not_found(&table_id))?;
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
     table.move_column(old_index, new_index)?;
     Ok(table.clone().into())
 }
@@ -388,14 +427,22 @@ pub fn add_columns(
     }
     let role = parse_engine_role(&role)?;
     let mut store = lock_or_recover(get_table_store());
-    let table = store.get_mut(&table_id).ok_or_else(|| table_not_found(&table_id))?;
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
     let rows = table.row_count();
     let base = table.columns.len();
+    let is_text = matches!(role, EngineColumnRole::Text);
     for i in 0..count {
         table.add_column(EngineDataColumn {
             name: format!("Col {}", base + i + 1),
             role: role.clone(),
             data: vec![f64::NAN; rows],
+            text_data: if is_text {
+                vec![String::new(); rows]
+            } else {
+                Vec::new()
+            },
         });
     }
     Ok(table.clone().into())
@@ -403,15 +450,14 @@ pub fn add_columns(
 
 /// Appends `count` blank (NaN) rows to every column.
 #[flutter_rust_bridge::frb(sync)]
-pub fn add_rows(
-    table_id: String,
-    count: usize,
-) -> Result<crate::api::data::DTODataTable, String> {
+pub fn add_rows(table_id: String, count: usize) -> Result<crate::api::data::DTODataTable, String> {
     if count == 0 || count > 100_000 {
         return Err("row count must be 1..=100000".to_string());
     }
     let mut store = lock_or_recover(get_table_store());
-    let table = store.get_mut(&table_id).ok_or_else(|| table_not_found(&table_id))?;
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
     if table.row_count().saturating_add(count) > 1_000_000 {
         return Err("table would exceed 1000000 rows".to_string());
     }
@@ -541,7 +587,12 @@ pub fn duplicate_node(node_id: String) -> Result<ProjectNode, String> {
 }
 
 #[flutter_rust_bridge::frb(sync)]
-pub fn add_empty_table(parent_id: String, name: String, row_count: usize, col_count: usize) -> ProjectNode {
+pub fn add_empty_table(
+    parent_id: String,
+    name: String,
+    row_count: usize,
+    col_count: usize,
+) -> ProjectNode {
     let mut state = lock_or_recover(get_state());
     let new_id = generate_id("table");
 
@@ -556,6 +607,7 @@ pub fn add_empty_table(parent_id: String, name: String, row_count: usize, col_co
             name: col_name,
             role,
             data: vec![f64::NAN; row_count],
+            text_data: Vec::new(),
         });
     }
 
@@ -572,8 +624,7 @@ pub fn add_empty_table(parent_id: String, name: String, row_count: usize, col_co
     drop(store);
     let ds = dataset_ids_in_order(&state, &parent_id);
     let fs = function_ids_in_order(&state, &parent_id);
-    let color =
-        crate::api::palettes::next_combined_color(ds.as_deref(), fs.as_deref());
+    let color = crate::api::palettes::next_combined_color(ds.as_deref(), fs.as_deref());
     crate::api::palettes::init_curve_props(&new_id, &name, color);
 
     state.clone().into()
@@ -605,8 +656,7 @@ pub fn add_table_from_raw(parent_id: String, raw: String, display_name: String) 
     drop(store);
     let ds = dataset_ids_in_order(&state, &parent_id);
     let fs = function_ids_in_order(&state, &parent_id);
-    let color =
-        crate::api::palettes::next_combined_color(ds.as_deref(), fs.as_deref());
+    let color = crate::api::palettes::next_combined_color(ds.as_deref(), fs.as_deref());
     crate::api::palettes::init_curve_props(&new_id, &display_name, color);
 
     state.clone().into()
@@ -779,11 +829,13 @@ mod tests {
             name: "X".to_string(),
             role: EngineColumnRole::X,
             data: vec![1.0, 2.0],
+            text_data: Vec::new(),
         });
         t.add_column(DataColumn {
             name: "Y".to_string(),
             role: EngineColumnRole::Y,
             data: vec![3.0, 4.0],
+            text_data: Vec::new(),
         });
         get_table_store()
             .lock()
@@ -806,7 +858,12 @@ mod tests {
         .unwrap();
         assert_eq!(t.columns.len(), 3);
         assert!(add_column("coltest_1".to_string(), "  ".to_string(), "Y".to_string()).is_err());
-        assert!(add_column("coltest_1".to_string(), "Z".to_string(), "Bogus".to_string()).is_err());
+        assert!(add_column(
+            "coltest_1".to_string(),
+            "Z".to_string(),
+            "Bogus".to_string()
+        )
+        .is_err());
 
         // rename + role
         let t = rename_column("coltest_1".to_string(), 2, "E".to_string()).unwrap();
@@ -817,17 +874,24 @@ mod tests {
             t.columns[2].role,
             crate::api::data::DTOColumnRole::Text
         ));
+        assert_eq!(t.columns[2].text_data.len(), 2);
+        assert!(t.columns[2].text_data.iter().all(|s| s.is_empty()));
 
         // reorder
         let t = reorder_column("coltest_1".to_string(), 0, 2).unwrap();
         assert_eq!(t.columns[0].name, "Y");
 
-        // remove guards the last X / Y
+        // A Text column permits dropping the last X; the last Y stays guarded.
         assert!(remove_column("coltest_1".to_string(), 0).is_err()); // last Y
         assert!(remove_column("coltest_1".to_string(), 9).is_err()); // OOB
-        assert!(remove_column("coltest_1".to_string(), 2).is_err()); // last X
-        let t = remove_column("coltest_1".to_string(), 1).unwrap(); // Text col
+        let t = remove_column("coltest_1".to_string(), 2).unwrap(); // last X + Text exists
         assert_eq!(t.columns.len(), 2);
+        let t = remove_column("coltest_1".to_string(), 1).unwrap(); // Text col
+        assert_eq!(t.columns.len(), 1);
+        assert!(matches!(
+            t.columns[0].role,
+            crate::api::data::DTOColumnRole::Y
+        ));
 
         // unknown table is a clean error
         assert!(lock_or_recover(get_table_store()).get("nope").is_none());
@@ -850,8 +914,7 @@ mod tests {
         let tree = get_project_tree();
         assert!(!tree.id.is_empty());
         // And writes work too.
-        let renamed =
-            rename_project_node("root_1".to_string(), "Workspace".to_string());
+        let renamed = rename_project_node("root_1".to_string(), "Workspace".to_string());
         assert_eq!(renamed.name, "Workspace");
     }
 }
@@ -864,7 +927,11 @@ mod dup_tests {
     fn seed_tree() {
         let mut root = EngineProjectNode::new("root_1", "W", EngineNodeType::Folder);
         let mut graph = EngineProjectNode::new("dup_g", "G", EngineNodeType::Plot);
-        graph.add_child(EngineProjectNode::new("dup_t", "Curve", EngineNodeType::Dataset));
+        graph.add_child(EngineProjectNode::new(
+            "dup_t",
+            "Curve",
+            EngineNodeType::Dataset,
+        ));
         root.add_child(graph);
         restore_tree_engine(root);
         let mut t = EngineDataTable::new("dup_t", "Curve");
@@ -872,6 +939,7 @@ mod dup_tests {
             name: "X".to_string(),
             role: EngineColumnRole::X,
             data: vec![1.0, 2.0],
+            text_data: Vec::new(),
         });
         lock_or_recover(get_table_store()).insert("dup_t".to_string(), t);
         crate::api::properties::set_table_properties(

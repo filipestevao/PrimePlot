@@ -604,6 +604,9 @@ class ProjectState {
               name: col.name,
               role: col.role,
               data: Float64List.fromList(List.generate(10, (_) => double.nan)),
+              textData: col.role == DTOColumnRole.text
+                  ? List<String>.filled(10, '')
+                  : const <String>[],
             ),
           )
           .toList();
@@ -700,6 +703,7 @@ class ProjectState {
             name: col.name,
             role: col.role,
             data: Float64List(0),
+            textData: const <String>[],
           ),
         )
         .toList();

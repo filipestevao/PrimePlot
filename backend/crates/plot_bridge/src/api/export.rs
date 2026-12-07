@@ -106,12 +106,21 @@ fn table_to_delimited(
         out.push_str(&heads.join(&sep));
         out.push('\n');
     }
-    let row_count = table.columns.iter().map(|c| c.data.len()).max().unwrap_or(0);
+    let row_count = table.row_count();
     for r in 0..row_count {
         let cells: Vec<String> = table
             .columns
             .iter()
-            .map(|c| format_cell(c.data.get(r).copied().unwrap_or(f64::NAN), decimal))
+            .map(|c| {
+                if matches!(c.role, EngineColumnRole::Text) {
+                    c.text_data
+                        .get(r)
+                        .map(|s| escape_field(s, delim))
+                        .unwrap_or_default()
+                } else {
+                    format_cell(c.data.get(r).copied().unwrap_or(f64::NAN), decimal)
+                }
+            })
             .collect();
         out.push_str(&cells.join(&sep));
         out.push('\n');
@@ -163,9 +172,16 @@ fn escape_field(s: &str, delim: char) -> String {
     }
 }
 
+/// Category/text X data for one exported graph series.
+enum GraphXData {
+    Numeric(Vec<f64>),
+    Text(Vec<String>),
+}
+
 /// Exports all curves under a graph as one interleaved file:
-/// `X_<table>, Y_<table>, …` per dataset in tree order. Ragged tables are
-/// padded with empty cells.
+/// `X_<table>, Y_<table>, …` (or `Category_<table>, Y_<table>` for tables
+/// with a Text column) per dataset in tree order. Ragged tables are padded
+/// with empty cells.
 #[flutter_rust_bridge::frb(sync)]
 pub fn export_graph_data_csv(
     graph_id: String,
@@ -178,8 +194,7 @@ pub fn export_graph_data_csv(
     let sep = delim.to_string();
 
     let tree = crate::api::project::snapshot_tree_engine();
-    let tables: HashMap<String, EngineDataTable> =
-        crate::api::project::snapshot_tables_engine();
+    let tables: HashMap<String, EngineDataTable> = crate::api::project::snapshot_tables_engine();
 
     fn find<'a>(
         node: &'a data_engine::ProjectNode,
@@ -195,11 +210,10 @@ pub fn export_graph_data_csv(
         }
         None
     }
-    let graph = find(&tree, &graph_id)
-        .ok_or_else(|| format!("graph '{graph_id}' not found"))?;
+    let graph = find(&tree, &graph_id).ok_or_else(|| format!("graph '{graph_id}' not found"))?;
 
-    // (header_x, header_y, xs, ys) per dataset, in tree order.
-    let mut series: Vec<(String, String, Vec<f64>, Vec<f64>)> = Vec::new();
+    // (header_x, header_y, x_data, ys) per dataset, in tree order.
+    let mut series: Vec<(String, String, GraphXData, Vec<f64>)> = Vec::new();
     for child in &graph.children {
         if !matches!(child.node_type, data_engine::NodeType::Dataset) {
             continue;
@@ -208,11 +222,32 @@ pub fn export_graph_data_csv(
             Some(t) => t,
             None => continue,
         };
-        if let Some((xs, ys)) = pick_xy(table) {
+        let text_col = table
+            .columns
+            .iter()
+            .find(|c| matches!(c.role, EngineColumnRole::Text));
+        let ycol = table
+            .columns
+            .iter()
+            .find(|c| matches!(c.role, EngineColumnRole::Y))
+            .or_else(|| {
+                table
+                    .columns
+                    .iter()
+                    .find(|c| !matches!(c.role, EngineColumnRole::Text))
+            });
+        if let (Some(tc), Some(y)) = (text_col, ycol) {
+            series.push((
+                format!("Category_{}", table.name),
+                format!("Y_{}", table.name),
+                GraphXData::Text(tc.text_data.clone()),
+                y.data.clone(),
+            ));
+        } else if let Some((xs, ys)) = pick_xy(table) {
             series.push((
                 format!("X_{}", table.name),
                 format!("Y_{}", table.name),
-                xs.to_vec(),
+                GraphXData::Numeric(xs.to_vec()),
                 ys.to_vec(),
             ));
         }
@@ -223,7 +258,13 @@ pub fn export_graph_data_csv(
 
     let row_count = series
         .iter()
-        .map(|(_, _, xs, ys)| xs.len().min(ys.len()))
+        .map(|(_, _, xdata, ys)| {
+            let xlen = match xdata {
+                GraphXData::Numeric(xs) => xs.len(),
+                GraphXData::Text(xs) => xs.len(),
+            };
+            xlen.min(ys.len())
+        })
         .max()
         .unwrap_or(0);
 
@@ -239,10 +280,18 @@ pub fn export_graph_data_csv(
     for r in 0..row_count {
         let cells: Vec<String> = series
             .iter()
-            .flat_map(|(_, _, xs, ys)| {
-                let x = xs.get(r).copied().unwrap_or(f64::NAN);
+            .flat_map(|(_, _, xdata, ys)| {
+                let x = match xdata {
+                    GraphXData::Numeric(xs) => {
+                        format_cell(xs.get(r).copied().unwrap_or(f64::NAN), decimal)
+                    }
+                    GraphXData::Text(xs) => xs
+                        .get(r)
+                        .map(|s| escape_field(s, delim))
+                        .unwrap_or_default(),
+                };
                 let y = ys.get(r).copied().unwrap_or(f64::NAN);
-                [format_cell(x, decimal), format_cell(y, decimal)]
+                [x, format_cell(y, decimal)]
             })
             .collect();
         out.push_str(&cells.join(&sep));
@@ -254,8 +303,8 @@ pub fn export_graph_data_csv(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use data_engine::table::{DataColumn, DataTable as EngineDataTable};
     use data_engine::table::ColumnRole as EngineColumnRole;
+    use data_engine::table::{DataColumn, DataTable as EngineDataTable};
 
     fn seed() -> (EngineDataTable, EngineDataTable) {
         let mut a = EngineDataTable::new("ex_a", "curve_a");
@@ -263,22 +312,26 @@ mod tests {
             name: "X".to_string(),
             role: EngineColumnRole::X,
             data: vec![0.0, 1.0, f64::NAN],
+            text_data: Vec::new(),
         });
         a.add_column(DataColumn {
             name: "Y".to_string(),
             role: EngineColumnRole::Y,
             data: vec![10.0, 20.0, 30.0],
+            text_data: Vec::new(),
         });
         let mut b = EngineDataTable::new("ex_b", "curve_b");
         b.add_column(DataColumn {
             name: "X".to_string(),
             role: EngineColumnRole::X,
             data: vec![5.0],
+            text_data: Vec::new(),
         });
         b.add_column(DataColumn {
             name: "Y".to_string(),
             role: EngineColumnRole::Y,
             data: vec![50.0],
+            text_data: Vec::new(),
         });
         (a, b)
     }
@@ -288,8 +341,16 @@ mod tests {
         use data_engine::ProjectNode as EngineProjectNode;
         let mut root = EngineProjectNode::new("root_1", "W", EngineNodeType::Folder);
         let mut graph = EngineProjectNode::new("g_ex", "G", EngineNodeType::Plot);
-        graph.add_child(EngineProjectNode::new("ex_a", "curve_a", EngineNodeType::Dataset));
-        graph.add_child(EngineProjectNode::new("ex_b", "curve_b", EngineNodeType::Dataset));
+        graph.add_child(EngineProjectNode::new(
+            "ex_a",
+            "curve_a",
+            EngineNodeType::Dataset,
+        ));
+        graph.add_child(EngineProjectNode::new(
+            "ex_b",
+            "curve_b",
+            EngineNodeType::Dataset,
+        ));
         root.add_child(graph);
         crate::api::project::restore_tree_engine(root);
     }
@@ -363,8 +424,90 @@ mod tests {
         assert!(lines.next().is_none());
         std::fs::remove_file(&p).ok();
 
-        assert!(export_graph_data_csv("missing".to_string(), tmp("z"), ",".to_string(), true)
-            .is_err());
+        assert!(
+            export_graph_data_csv("missing".to_string(), tmp("z"), ",".to_string(), true).is_err()
+        );
+
+        crate::api::project::restore_tree_engine(saved_tree);
+        crate::api::project::restore_tables_engine(saved_tables);
+    }
+
+    #[test]
+    fn table_export_writes_text_columns_escaped() {
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+        let mut t = EngineDataTable::new("ex_text", "Category");
+        t.add_column(DataColumn {
+            name: "Category".to_string(),
+            role: EngineColumnRole::Text,
+            data: vec![f64::NAN, f64::NAN, f64::NAN],
+            text_data: vec![
+                "Apples, red".to_string(),
+                "Bánánas".to_string(),
+                "Cherries \"late\"".to_string(),
+            ],
+        });
+        t.add_column(DataColumn {
+            name: "Value".to_string(),
+            role: EngineColumnRole::Y,
+            data: vec![12.0, 19.0, 23.0],
+            text_data: Vec::new(),
+        });
+        crate::api::project::lock_table_store().insert("ex_text".to_string(), t);
+
+        let p = tmp("text_table");
+        export_table_csv("ex_text".to_string(), p.clone(), ",".to_string(), true).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next().unwrap(), "Category[Text],Value[Y]");
+        assert_eq!(lines.next().unwrap(), "\"Apples, red\",12");
+        assert_eq!(lines.next().unwrap(), "Bánánas,19");
+        assert_eq!(lines.next().unwrap(), "\"Cherries \"\"late\"\"\",23");
+        std::fs::remove_file(&p).ok();
+
+        crate::api::project::restore_tables_engine(saved_tables);
+    }
+
+    #[test]
+    fn graph_export_uses_text_categories() {
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+        let saved_tree = crate::api::project::snapshot_tree_engine();
+        use data_engine::NodeType as EngineNodeType;
+        use data_engine::ProjectNode as EngineProjectNode;
+        let mut root = EngineProjectNode::new("root_1", "W", EngineNodeType::Folder);
+        let mut graph = EngineProjectNode::new("g_text", "G", EngineNodeType::Plot);
+        graph.add_child(EngineProjectNode::new(
+            "ex_text",
+            "Category",
+            EngineNodeType::Dataset,
+        ));
+        root.add_child(graph);
+        crate::api::project::restore_tree_engine(root);
+
+        let mut t = EngineDataTable::new("ex_text", "Category");
+        t.add_column(DataColumn {
+            name: "Category".to_string(),
+            role: EngineColumnRole::Text,
+            data: vec![f64::NAN, f64::NAN],
+            text_data: vec!["Apples, red".to_string(), "Bánánas".to_string()],
+        });
+        t.add_column(DataColumn {
+            name: "Value".to_string(),
+            role: EngineColumnRole::Y,
+            data: vec![12.0, 19.0],
+            text_data: Vec::new(),
+        });
+        crate::api::project::restore_tables_engine(HashMap::from([("ex_text".to_string(), t)]));
+
+        let p = tmp("text_graph");
+        export_graph_data_csv("g_text".to_string(), p.clone(), ",".to_string(), true).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next().unwrap(), "Category_Category,Y_Category");
+        assert_eq!(lines.next().unwrap(), "\"Apples, red\",12");
+        assert_eq!(lines.next().unwrap(), "Bánánas,19");
+        std::fs::remove_file(&p).ok();
 
         crate::api::project::restore_tree_engine(saved_tree);
         crate::api::project::restore_tables_engine(saved_tables);
@@ -398,6 +541,7 @@ mod locale_tests {
             name: "Y".to_string(),
             role: EngineColumnRole::Y,
             data: vec![1.5, f64::NAN],
+            text_data: Vec::new(),
         });
         crate::api::project::lock_table_store().insert("loc_t".to_string(), t);
         let p = std::env::temp_dir()

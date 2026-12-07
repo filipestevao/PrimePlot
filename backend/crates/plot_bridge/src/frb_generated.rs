@@ -2651,10 +2651,12 @@ impl SseDecode for crate::api::data::DTODataColumn {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_role = <crate::api::data::DTOColumnRole>::sse_decode(deserializer);
         let mut var_data = <Vec<f64>>::sse_decode(deserializer);
+        let mut var_textData = <Vec<String>>::sse_decode(deserializer);
         return crate::api::data::DTODataColumn {
             name: var_name,
             role: var_role,
             data: var_data,
+            text_data: var_textData,
         };
     }
 }
@@ -3350,6 +3352,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::data::DTODataColumn {
             self.name.into_into_dart().into_dart(),
             self.role.into_into_dart().into_dart(),
             self.data.into_into_dart().into_dart(),
+            self.text_data.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3735,6 +3738,7 @@ impl SseEncode for crate::api::data::DTODataColumn {
         <String>::sse_encode(self.name, serializer);
         <crate::api::data::DTOColumnRole>::sse_encode(self.role, serializer);
         <Vec<f64>>::sse_encode(self.data, serializer);
+        <Vec<String>>::sse_encode(self.text_data, serializer);
     }
 }
 

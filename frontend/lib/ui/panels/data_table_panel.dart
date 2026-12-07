@@ -107,6 +107,17 @@ class _DataTablePanelState extends State<DataTablePanel> {
     }
   }
 
+  /// Rows are the max of numeric and text vectors, so `[T, Y]` tables keep
+  /// their row count even when the numeric side is all NaN.
+  static int _rowCount(DTODataTable table) {
+    var count = 0;
+    for (final col in table.columns) {
+      if (col.data.length > count) count = col.data.length;
+      if (col.textData.length > count) count = col.textData.length;
+    }
+    return count;
+  }
+
   // ---------------------------------------------------------------------------
   // Paste handler
   // ---------------------------------------------------------------------------
@@ -139,7 +150,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
     final tableData = ProjectState.instance.activeTable.value;
     if (tableData == null || tableData.columns.isEmpty) return;
     final colCount = tableData.columns.length;
-    final rowCount = tableData.columns.first.data.length;
+    final rowCount = _rowCount(tableData);
     if (rowCount == 0 || colCount == 0) return;
 
     int r;
@@ -176,8 +187,16 @@ class _DataTablePanelState extends State<DataTablePanel> {
     }
 
     final targetValid = _validCell(tableData, r, c);
-    final raw = targetValid ? tableData.columns[c].data[r] : double.nan;
-    _editController.text = raw.isNaN ? '' : formatNumber(raw);
+    final targetCol = targetValid ? tableData.columns[c] : null;
+    if (targetCol == null) {
+      _editController.text = '';
+    } else if (targetCol.role == DTOColumnRole.text) {
+      _editController.text =
+          r < targetCol.textData.length ? targetCol.textData[r] : '';
+    } else {
+      final raw = r < targetCol.data.length ? targetCol.data[r] : double.nan;
+      _editController.text = raw.isNaN ? '' : formatNumber(raw);
+    }
     _selectAllEditText();
     // Force a real focus cycle. The next cell's editor reuses `_cellFocus`
     // while it still holds primary focus; Flutter's FocusNode skips the
@@ -333,9 +352,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
                 );
               }
 
-              final int rowCount = tableData.columns.isNotEmpty
-                  ? tableData.columns.first.data.length
-                  : 0;
+              final int rowCount = _rowCount(tableData);
               final int colCount = tableData.columns.length;
 
               // Empty state: show hint
@@ -681,7 +698,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
         roleColor = Colors.orangeAccent;
         break;
       case DTOColumnRole.text:
-        roleColor = Colors.grey;
+        roleColor = const Color(0xFF2DD4BF);
         break;
     }
 
@@ -922,16 +939,22 @@ class _DataTablePanelState extends State<DataTablePanel> {
 
   Widget _buildDataCell(DTODataTable tableData, int rowIndex, int colIndex,
       bool isEditable, bool isRowSelected) {
-    final double rawValue = tableData.columns[colIndex].data[rowIndex];
-    // NaN = empty cell sentinel
-    final bool isEmpty = rawValue.isNaN;
+    final col = tableData.columns[colIndex];
+    final bool isText = col.role == DTOColumnRole.text;
+    final double rawValue =
+        rowIndex < col.data.length ? col.data[rowIndex] : double.nan;
+    final String textValue =
+        rowIndex < col.textData.length ? col.textData[rowIndex] : '';
+    // NaN = empty numeric cell; an empty string = empty Text cell.
+    final bool isEmpty = isText ? textValue.isEmpty : rawValue.isNaN;
     final bool isEditing =
         _editingRow == rowIndex && _editingCol == colIndex;
     final bool isColSelected = _selectedCols.contains(colIndex);
     final bool isHighlighted = isRowSelected || isColSelected;
 
-    // Display string: empty for NaN, locale-formatted otherwise.
-    final String displayText = isEmpty ? '' : formatNumber(rawValue);
+    // Display string: empty for empty cells, locale-formatted numbers.
+    final String displayText =
+        isText ? textValue : (isEmpty ? '' : formatNumber(rawValue));
 
     return GestureDetector(
       onTap: () {
@@ -984,8 +1007,10 @@ class _DataTablePanelState extends State<DataTablePanel> {
                     contentPadding: EdgeInsets.zero,
                     border: InputBorder.none,
                   ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true, signed: true),
+                  keyboardType: isText
+                      ? TextInputType.text
+                      : const TextInputType.numberWithOptions(
+                          decimal: true, signed: true),
                   // Enter is intercepted at the panel-level onKeyEvent for
                   // consistent advance-down; the IME action arrives through
                   // a separate channel, so only act here if the edit
@@ -1005,6 +1030,8 @@ class _DataTablePanelState extends State<DataTablePanel> {
               )
             : Text(
                 displayText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,
                   color: isEmpty
@@ -1024,7 +1051,11 @@ class _DataTablePanelState extends State<DataTablePanel> {
   /// add/remove/reorder, or table switches (stale indices → RangeError).
   static bool _validCell(DTODataTable tableData, int rowIndex, int colIndex) {
     if (colIndex < 0 || colIndex >= tableData.columns.length) return false;
-    return rowIndex >= 0 && rowIndex < tableData.columns[colIndex].data.length;
+    final col = tableData.columns[colIndex];
+    final rows = col.data.length > col.textData.length
+        ? col.data.length
+        : col.textData.length;
+    return rowIndex >= 0 && rowIndex < rows;
   }
 
   void _commitEdit(DTODataTable tableData, int rowIndex, int colIndex,
@@ -1038,22 +1069,44 @@ class _DataTablePanelState extends State<DataTablePanel> {
       return;
     }
     final trimmed = newValue.trim();
-    final double parsed =
-        trimmed.isEmpty ? double.nan : (tryParseLocalized(trimmed) ?? double.nan);
+    final col = tableData.columns[colIndex];
+    final bool isText = col.role == DTOColumnRole.text;
+    final double parsed = isText || trimmed.isEmpty
+        ? double.nan
+        : (tryParseLocalized(trimmed) ?? double.nan);
 
     // Snapshot BEFORE the Rust write (updateTable's own checkpoint would
     // otherwise capture post-mutation state and make undo a no-op).
     ProjectState.instance.checkpointCoalesced();
 
-    final newData =
-        Float64List.fromList(tableData.columns[colIndex].data.toList());
-    newData[rowIndex] = parsed;
+    var rowCount = col.data.length;
+    if (col.textData.length > rowCount) rowCount = col.textData.length;
+    if (rowIndex + 1 > rowCount) rowCount = rowIndex + 1;
+
+    final dataList = List<double>.filled(rowCount, double.nan);
+    for (var i = 0; i < col.data.length; i++) {
+      dataList[i] = col.data[i];
+    }
+    final textList = List<String>.filled(rowCount, '');
+    for (var i = 0; i < col.textData.length; i++) {
+      textList[i] = col.textData[i];
+    }
+
+    if (isText) {
+      dataList[rowIndex] = double.nan;
+      textList[rowIndex] = trimmed;
+    } else {
+      dataList[rowIndex] = parsed;
+    }
 
     final newColumns = List<DTODataColumn>.from(tableData.columns);
     newColumns[colIndex] = DTODataColumn(
-      name: tableData.columns[colIndex].name,
-      role: tableData.columns[colIndex].role,
-      data: newData,
+      name: col.name,
+      role: col.role,
+      data: Float64List.fromList(dataList),
+      textData: isText || col.textData.isNotEmpty
+          ? textList
+          : const <String>[],
     );
 
     saveTable(tableId: tableData.id, columns: newColumns);
