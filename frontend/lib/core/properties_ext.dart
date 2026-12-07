@@ -43,6 +43,17 @@ extension GraphPropertiesExt on GraphProperties {
     String? Function()? legendBorderColor,
     String? Function()? legendBackgroundColor,
     bool? legendBold,
+    String? chartType,
+    String? barOrientation,
+    String? barMode,
+    double? barWidth,
+    double? barBorderWidth,
+    bool? barShowValues,
+    double? pieDonutRatio,
+    double? pieStartAngle,
+    String? pieLabelMode,
+    bool? pieShowOutline,
+    String? piePalette,
   }) {
     return GraphProperties(
       xMin: xMin != null ? xMin() : this.xMin,
@@ -93,6 +104,17 @@ extension GraphPropertiesExt on GraphProperties {
           ? legendBackgroundColor()
           : this.legendBackgroundColor,
       legendBold: legendBold ?? this.legendBold,
+      chartType: chartType ?? this.chartType,
+      barOrientation: barOrientation ?? this.barOrientation,
+      barMode: barMode ?? this.barMode,
+      barWidth: barWidth ?? this.barWidth,
+      barBorderWidth: barBorderWidth ?? this.barBorderWidth,
+      barShowValues: barShowValues ?? this.barShowValues,
+      pieDonutRatio: pieDonutRatio ?? this.pieDonutRatio,
+      pieStartAngle: pieStartAngle ?? this.pieStartAngle,
+      pieLabelMode: pieLabelMode ?? this.pieLabelMode,
+      pieShowOutline: pieShowOutline ?? this.pieShowOutline,
+      piePalette: piePalette ?? this.piePalette,
     );
   }
 }
@@ -111,6 +133,12 @@ extension TablePropertiesExt on TableProperties {
     bool? legendLatex,
     bool? showErrorBars,
     String? Function()? errorBarColor,
+    String? seriesType,
+    String? Function()? barBorderColor,
+    bool? fillArea,
+    double? fillOpacity,
+    String? Function()? fillColor,
+    List<String>? sliceColors,
   }) {
     return TableProperties(
       legendDisplayName: legendDisplayName ?? this.legendDisplayName,
@@ -127,6 +155,14 @@ extension TablePropertiesExt on TableProperties {
       errorBarColor: errorBarColor != null
           ? errorBarColor()
           : this.errorBarColor,
+      seriesType: seriesType ?? this.seriesType,
+      barBorderColor: barBorderColor != null
+          ? barBorderColor()
+          : this.barBorderColor,
+      fillArea: fillArea ?? this.fillArea,
+      fillOpacity: fillOpacity ?? this.fillOpacity,
+      fillColor: fillColor != null ? fillColor() : this.fillColor,
+      sliceColors: sliceColors ?? this.sliceColors,
     );
   }
 }
@@ -142,6 +178,9 @@ extension FunctionPropertiesExt on FunctionProperties {
     double? lineThickness,
     String? lineStyle,
     bool? legendLatex,
+    bool? fillArea,
+    double? fillOpacity,
+    String? Function()? fillColor,
   }) {
     return FunctionProperties(
       equation: equation ?? this.equation,
@@ -153,6 +192,9 @@ extension FunctionPropertiesExt on FunctionProperties {
       lineThickness: lineThickness ?? this.lineThickness,
       lineStyle: lineStyle ?? this.lineStyle,
       legendLatex: legendLatex ?? this.legendLatex,
+      fillArea: fillArea ?? this.fillArea,
+      fillOpacity: fillOpacity ?? this.fillOpacity,
+      fillColor: fillColor != null ? fillColor() : this.fillColor,
     );
   }
 }

@@ -399,6 +399,12 @@ class PlotCanvas extends StatelessWidget {
                               legendLatex: false,
                               showErrorBars: true,
                               errorBarColor: null,
+                              seriesType: 'Auto',
+                              barBorderColor: null,
+                              fillArea: false,
+                              fillOpacity: 0.25,
+                              fillColor: null,
+                              sliceColors: const <String>[],
                             ),
                           );
                         }
@@ -443,6 +449,13 @@ class PlotCanvas extends StatelessWidget {
                             markerSize: 4.0,
                             legendLatex: fprops.legendLatex,
                             showErrorBars: true,
+                            errorBarColor: null,
+                            seriesType: 'Auto',
+                            barBorderColor: null,
+                            fillArea: false,
+                            fillOpacity: 0.25,
+                            fillColor: null,
+                            sliceColors: const <String>[],
                           ),
                         );
                         tableNames.add(fn?.name ?? 'Series');

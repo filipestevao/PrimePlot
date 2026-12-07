@@ -108,6 +108,10 @@ pub fn graph_curve_colors(graph_id: String) -> Result<Vec<String>, String> {
     let tree = crate::api::project::snapshot_tree_engine();
     let graph =
         find_graph(&tree, &graph_id).ok_or_else(|| format!("graph '{graph_id}' not found"))?;
+    let props = crate::api::properties::get_graph_properties(graph_id.clone());
+    if props.chart_type == "Pie" {
+        return Ok(resolved_pie_colors(graph, &props));
+    }
     let mut colors = Vec::new();
     for child in &graph.children {
         match child.node_type {
@@ -127,6 +131,44 @@ pub fn graph_curve_colors(graph_id: String) -> Result<Vec<String>, String> {
     Ok(colors)
 }
 
+/// Resolves pie slice colors from the first dataset in tree order (the
+/// default active pie dataset). Slice count follows that table's row count,
+/// clamped to the 2..=12 range accepted by custom palettes.
+fn resolved_pie_colors(
+    graph: &data_engine::ProjectNode,
+    props: &crate::api::properties::GraphProperties,
+) -> Vec<String> {
+    let dataset = match graph
+        .children
+        .iter()
+        .find(|c| matches!(c.node_type, data_engine::NodeType::Dataset))
+    {
+        Some(d) => d,
+        None => return Vec::new(),
+    };
+    let tables = crate::api::project::snapshot_tables_engine();
+    let row_count = tables.get(&dataset.id).map(|t| t.row_count()).unwrap_or(0);
+    let count = row_count.clamp(2, 12);
+
+    let palette = colors_by_name(&props.pie_palette)
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| TAB10.iter().map(|c| c.to_string()).collect());
+    let overrides = crate::api::properties::snapshot_table_props()
+        .get(&dataset.id)
+        .map(|p| p.slice_colors.clone())
+        .unwrap_or_default();
+
+    (0..count)
+        .map(|i| {
+            overrides
+                .get(i)
+                .filter(|c| !c.trim().is_empty())
+                .cloned()
+                .unwrap_or_else(|| palette[i % palette.len()].clone())
+        })
+        .collect()
+}
+
 /// Re-aligns a graph's curves to a palette: tree order → color sequence
 /// (datasets and functions share one index, so deleting/reordering is fixed
 /// with one tap). Custom single-curve tweaks are overwritten; other
@@ -141,6 +183,24 @@ pub fn apply_palette(graph_id: String, palette: String) -> Result<(), String> {
     let tree = crate::api::project::snapshot_tree_engine();
     let graph = find_graph(&tree, &graph_id)
         .ok_or_else(|| format!("graph '{graph_id}' not found"))?;
+
+    // Pie graphs own a slice palette instead of per-curve line colors.
+    let mut graph_props = crate::api::properties::get_graph_properties(graph_id.clone());
+    if graph_props.chart_type == "Pie" {
+        graph_props.pie_palette = palette;
+        crate::api::properties::set_graph_properties(graph_id, graph_props);
+        for child in &graph.children {
+            if matches!(child.node_type, data_engine::NodeType::Dataset) {
+                let mut props =
+                    crate::api::properties::get_table_properties(child.id.clone());
+                if !props.slice_colors.is_empty() {
+                    props.slice_colors.clear();
+                    crate::api::properties::set_table_properties(child.id.clone(), props);
+                }
+            }
+        }
+        return Ok(());
+    }
 
     let mut i = 0;
     for child in &graph.children {
@@ -519,6 +579,178 @@ mod tests {
         // Unknown palette / graph are clean errors, state untouched.
         assert!(apply_palette("graph_1".to_string(), "Nope".to_string()).is_err());
         assert!(apply_palette("graph_9".to_string(), "Tab10".to_string()).is_err());
+
+        crate::api::project::restore_tree_engine(saved_tree);
+        crate::api::project::restore_tables_engine(saved_tables);
+        crate::api::properties::clear_all_property_stores();
+    }
+
+    #[test]
+    fn bar_palette_apply_uses_curve_colors() {
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tree = crate::api::project::snapshot_tree_engine();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+        crate::api::project::restore_tree_engine(mixed_curve_tree());
+        crate::api::properties::clear_all_property_stores();
+
+        let mut graph = crate::api::properties::get_graph_properties("graph_1".to_string());
+        graph.chart_type = "Bar".to_string();
+        crate::api::properties::set_graph_properties("graph_1".to_string(), graph);
+
+        apply_palette("graph_1".to_string(), "Tab10".to_string()).unwrap();
+        assert_eq!(
+            crate::api::properties::get_table_properties("table_1".to_string()).line_color,
+            TAB10[0]
+        );
+        assert_eq!(
+            crate::api::properties::get_function_properties("fn_1".to_string()).line_color,
+            TAB10[1]
+        );
+        assert_eq!(
+            crate::api::properties::get_table_properties("table_2".to_string()).line_color,
+            TAB10[2]
+        );
+        // Bar graphs never mutate pie-specific palette state.
+        assert_eq!(
+            crate::api::properties::get_graph_properties("graph_1".to_string()).pie_palette,
+            "Tab10"
+        );
+
+        crate::api::project::restore_tree_engine(saved_tree);
+        crate::api::project::restore_tables_engine(saved_tables);
+        crate::api::properties::clear_all_property_stores();
+    }
+
+    #[test]
+    fn pie_apply_palette_sets_slice_palette_and_clears_overrides() {
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tree = crate::api::project::snapshot_tree_engine();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+        crate::api::project::restore_tree_engine(mixed_curve_tree());
+        crate::api::properties::clear_all_property_stores();
+
+        let mut graph = crate::api::properties::get_graph_properties("graph_1".to_string());
+        graph.chart_type = "Pie".to_string();
+        graph.pie_palette = "Tab10".to_string();
+        crate::api::properties::set_graph_properties("graph_1".to_string(), graph);
+
+        let mut t1 = crate::api::properties::get_table_properties("table_1".to_string());
+        t1.line_color = "#ABCDEF".to_string();
+        t1.slice_colors = vec!["#010203".to_string(), "#040506".to_string()];
+        crate::api::properties::set_table_properties("table_1".to_string(), t1);
+        let mut t2 = crate::api::properties::get_table_properties("table_2".to_string());
+        t2.slice_colors = vec!["#070809".to_string()];
+        crate::api::properties::set_table_properties("table_2".to_string(), t2);
+
+        apply_palette("graph_1".to_string(), "Set1".to_string()).unwrap();
+
+        let graph = crate::api::properties::get_graph_properties("graph_1".to_string());
+        assert_eq!(graph.pie_palette, "Set1");
+        let t1 = crate::api::properties::get_table_properties("table_1".to_string());
+        assert!(t1.slice_colors.is_empty());
+        // Pie palette application leaves per-curve line colors untouched.
+        assert_eq!(t1.line_color, "#ABCDEF");
+        assert!(crate::api::properties::get_table_properties("table_2".to_string())
+            .slice_colors
+            .is_empty());
+
+        crate::api::project::restore_tree_engine(saved_tree);
+        crate::api::project::restore_tables_engine(saved_tables);
+        crate::api::properties::clear_all_property_stores();
+    }
+
+    #[test]
+    fn pie_graph_curve_colors_use_row_count_and_overrides() {
+        use data_engine::table::{DataColumn, DataTable as EngineDataTable};
+
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tree = crate::api::project::snapshot_tree_engine();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+        crate::api::project::restore_tree_engine(mixed_curve_tree());
+        crate::api::properties::clear_all_property_stores();
+
+        let mut table = EngineDataTable::new("table_1", "Slices");
+        table.add_column(DataColumn {
+            name: "Category".to_string(),
+            role: data_engine::table::ColumnRole::Text,
+            data: vec![f64::NAN; 4],
+            text_data: vec![
+                "A".to_string(),
+                "B".to_string(),
+                "C".to_string(),
+                "D".to_string(),
+            ],
+        });
+        table.add_column(DataColumn {
+            name: "Value".to_string(),
+            role: data_engine::table::ColumnRole::Y,
+            data: vec![1.0, 2.0, 3.0, 4.0],
+            text_data: Vec::new(),
+        });
+        crate::api::project::lock_table_store().insert("table_1".to_string(), table);
+
+        let mut graph = crate::api::properties::get_graph_properties("graph_1".to_string());
+        graph.chart_type = "Pie".to_string();
+        graph.pie_palette = "Set1".to_string();
+        crate::api::properties::set_graph_properties("graph_1".to_string(), graph);
+
+        // Partial overrides mix with the palette; blank entries fall back.
+        let mut t1 = crate::api::properties::get_table_properties("table_1".to_string());
+        t1.slice_colors = vec![
+            "#010203".to_string(),
+            String::new(),
+            "#040506".to_string(),
+        ];
+        crate::api::properties::set_table_properties("table_1".to_string(), t1);
+
+        let colors = graph_curve_colors("graph_1".to_string()).unwrap();
+        assert_eq!(colors.len(), 4);
+        assert_eq!(colors[0], "#010203");
+        assert_eq!(colors[1], SET1[1]);
+        assert_eq!(colors[2], "#040506");
+        assert_eq!(colors[3], SET1[3]);
+
+        // No overrides: the pie palette drives every slice.
+        let mut t1 = crate::api::properties::get_table_properties("table_1".to_string());
+        t1.slice_colors.clear();
+        crate::api::properties::set_table_properties("table_1".to_string(), t1);
+        let colors = graph_curve_colors("graph_1".to_string()).unwrap();
+        let expected: Vec<String> = SET1[..4].iter().map(|c| c.to_string()).collect();
+        assert_eq!(colors, expected);
+
+        crate::api::project::restore_tree_engine(saved_tree);
+        crate::api::project::restore_tables_engine(saved_tables);
+        crate::api::properties::clear_all_property_stores();
+    }
+
+    #[test]
+    fn pie_graph_curve_colors_clamp_to_custom_palette_range() {
+        use data_engine::table::{DataColumn, DataTable as EngineDataTable};
+
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tree = crate::api::project::snapshot_tree_engine();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+        crate::api::project::restore_tree_engine(mixed_curve_tree());
+        crate::api::properties::clear_all_property_stores();
+
+        let mut table = EngineDataTable::new("table_1", "Slices");
+        table.add_column(DataColumn {
+            name: "Value".to_string(),
+            role: data_engine::table::ColumnRole::Y,
+            data: vec![1.0; 20],
+            text_data: Vec::new(),
+        });
+        crate::api::project::lock_table_store().insert("table_1".to_string(), table);
+
+        let mut graph = crate::api::properties::get_graph_properties("graph_1".to_string());
+        graph.chart_type = "Pie".to_string();
+        graph.pie_palette = "Tab10".to_string();
+        crate::api::properties::set_graph_properties("graph_1".to_string(), graph);
+
+        let colors = graph_curve_colors("graph_1".to_string()).unwrap();
+        assert_eq!(colors.len(), 12);
+        assert_eq!(colors[0], TAB10[0]);
+        assert_eq!(colors[11], TAB10[1]);
 
         crate::api::project::restore_tree_engine(saved_tree);
         crate::api::project::restore_tables_engine(saved_tables);

@@ -2704,6 +2704,9 @@ impl SseDecode for crate::api::properties::FunctionProperties {
         let mut var_lineThickness = <f64>::sse_decode(deserializer);
         let mut var_lineStyle = <String>::sse_decode(deserializer);
         let mut var_legendLatex = <bool>::sse_decode(deserializer);
+        let mut var_fillArea = <bool>::sse_decode(deserializer);
+        let mut var_fillOpacity = <f64>::sse_decode(deserializer);
+        let mut var_fillColor = <Option<String>>::sse_decode(deserializer);
         return crate::api::properties::FunctionProperties {
             equation: var_equation,
             legend_display_name: var_legendDisplayName,
@@ -2714,6 +2717,9 @@ impl SseDecode for crate::api::properties::FunctionProperties {
             line_thickness: var_lineThickness,
             line_style: var_lineStyle,
             legend_latex: var_legendLatex,
+            fill_area: var_fillArea,
+            fill_opacity: var_fillOpacity,
+            fill_color: var_fillColor,
         };
     }
 }
@@ -2759,6 +2765,17 @@ impl SseDecode for crate::api::properties::GraphProperties {
         let mut var_legendBorderColor = <Option<String>>::sse_decode(deserializer);
         let mut var_legendBackgroundColor = <Option<String>>::sse_decode(deserializer);
         let mut var_legendBold = <bool>::sse_decode(deserializer);
+        let mut var_chartType = <String>::sse_decode(deserializer);
+        let mut var_barOrientation = <String>::sse_decode(deserializer);
+        let mut var_barMode = <String>::sse_decode(deserializer);
+        let mut var_barWidth = <f64>::sse_decode(deserializer);
+        let mut var_barBorderWidth = <f64>::sse_decode(deserializer);
+        let mut var_barShowValues = <bool>::sse_decode(deserializer);
+        let mut var_pieDonutRatio = <f64>::sse_decode(deserializer);
+        let mut var_pieStartAngle = <f64>::sse_decode(deserializer);
+        let mut var_pieLabelMode = <String>::sse_decode(deserializer);
+        let mut var_pieShowOutline = <bool>::sse_decode(deserializer);
+        let mut var_piePalette = <String>::sse_decode(deserializer);
         return crate::api::properties::GraphProperties {
             x_min: var_xMin,
             x_max: var_xMax,
@@ -2798,6 +2815,17 @@ impl SseDecode for crate::api::properties::GraphProperties {
             legend_border_color: var_legendBorderColor,
             legend_background_color: var_legendBackgroundColor,
             legend_bold: var_legendBold,
+            chart_type: var_chartType,
+            bar_orientation: var_barOrientation,
+            bar_mode: var_barMode,
+            bar_width: var_barWidth,
+            bar_border_width: var_barBorderWidth,
+            bar_show_values: var_barShowValues,
+            pie_donut_ratio: var_pieDonutRatio,
+            pie_start_angle: var_pieStartAngle,
+            pie_label_mode: var_pieLabelMode,
+            pie_show_outline: var_pieShowOutline,
+            pie_palette: var_piePalette,
         };
     }
 }
@@ -3067,6 +3095,12 @@ impl SseDecode for crate::api::properties::TableProperties {
         let mut var_legendLatex = <bool>::sse_decode(deserializer);
         let mut var_showErrorBars = <bool>::sse_decode(deserializer);
         let mut var_errorBarColor = <Option<String>>::sse_decode(deserializer);
+        let mut var_seriesType = <String>::sse_decode(deserializer);
+        let mut var_barBorderColor = <Option<String>>::sse_decode(deserializer);
+        let mut var_fillArea = <bool>::sse_decode(deserializer);
+        let mut var_fillOpacity = <f64>::sse_decode(deserializer);
+        let mut var_fillColor = <Option<String>>::sse_decode(deserializer);
+        let mut var_sliceColors = <Vec<String>>::sse_decode(deserializer);
         return crate::api::properties::TableProperties {
             legend_display_name: var_legendDisplayName,
             line_style: var_lineStyle,
@@ -3080,6 +3114,12 @@ impl SseDecode for crate::api::properties::TableProperties {
             legend_latex: var_legendLatex,
             show_error_bars: var_showErrorBars,
             error_bar_color: var_errorBarColor,
+            series_type: var_seriesType,
+            bar_border_color: var_barBorderColor,
+            fill_area: var_fillArea,
+            fill_opacity: var_fillOpacity,
+            fill_color: var_fillColor,
+            slice_colors: var_sliceColors,
         };
     }
 }
@@ -3420,6 +3460,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::properties::FunctionPropertie
             self.line_thickness.into_into_dart().into_dart(),
             self.line_style.into_into_dart().into_dart(),
             self.legend_latex.into_into_dart().into_dart(),
+            self.fill_area.into_into_dart().into_dart(),
+            self.fill_opacity.into_into_dart().into_dart(),
+            self.fill_color.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3477,6 +3520,17 @@ impl flutter_rust_bridge::IntoDart for crate::api::properties::GraphProperties {
             self.legend_border_color.into_into_dart().into_dart(),
             self.legend_background_color.into_into_dart().into_dart(),
             self.legend_bold.into_into_dart().into_dart(),
+            self.chart_type.into_into_dart().into_dart(),
+            self.bar_orientation.into_into_dart().into_dart(),
+            self.bar_mode.into_into_dart().into_dart(),
+            self.bar_width.into_into_dart().into_dart(),
+            self.bar_border_width.into_into_dart().into_dart(),
+            self.bar_show_values.into_into_dart().into_dart(),
+            self.pie_donut_ratio.into_into_dart().into_dart(),
+            self.pie_start_angle.into_into_dart().into_dart(),
+            self.pie_label_mode.into_into_dart().into_dart(),
+            self.pie_show_outline.into_into_dart().into_dart(),
+            self.pie_palette.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3654,6 +3708,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::properties::TableProperties {
             self.legend_latex.into_into_dart().into_dart(),
             self.show_error_bars.into_into_dart().into_dart(),
             self.error_bar_color.into_into_dart().into_dart(),
+            self.series_type.into_into_dart().into_dart(),
+            self.bar_border_color.into_into_dart().into_dart(),
+            self.fill_area.into_into_dart().into_dart(),
+            self.fill_opacity.into_into_dart().into_dart(),
+            self.fill_color.into_into_dart().into_dart(),
+            self.slice_colors.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3777,6 +3837,9 @@ impl SseEncode for crate::api::properties::FunctionProperties {
         <f64>::sse_encode(self.line_thickness, serializer);
         <String>::sse_encode(self.line_style, serializer);
         <bool>::sse_encode(self.legend_latex, serializer);
+        <bool>::sse_encode(self.fill_area, serializer);
+        <f64>::sse_encode(self.fill_opacity, serializer);
+        <Option<String>>::sse_encode(self.fill_color, serializer);
     }
 }
 
@@ -3821,6 +3884,17 @@ impl SseEncode for crate::api::properties::GraphProperties {
         <Option<String>>::sse_encode(self.legend_border_color, serializer);
         <Option<String>>::sse_encode(self.legend_background_color, serializer);
         <bool>::sse_encode(self.legend_bold, serializer);
+        <String>::sse_encode(self.chart_type, serializer);
+        <String>::sse_encode(self.bar_orientation, serializer);
+        <String>::sse_encode(self.bar_mode, serializer);
+        <f64>::sse_encode(self.bar_width, serializer);
+        <f64>::sse_encode(self.bar_border_width, serializer);
+        <bool>::sse_encode(self.bar_show_values, serializer);
+        <f64>::sse_encode(self.pie_donut_ratio, serializer);
+        <f64>::sse_encode(self.pie_start_angle, serializer);
+        <String>::sse_encode(self.pie_label_mode, serializer);
+        <bool>::sse_encode(self.pie_show_outline, serializer);
+        <String>::sse_encode(self.pie_palette, serializer);
     }
 }
 
@@ -4040,6 +4114,12 @@ impl SseEncode for crate::api::properties::TableProperties {
         <bool>::sse_encode(self.legend_latex, serializer);
         <bool>::sse_encode(self.show_error_bars, serializer);
         <Option<String>>::sse_encode(self.error_bar_color, serializer);
+        <String>::sse_encode(self.series_type, serializer);
+        <Option<String>>::sse_encode(self.bar_border_color, serializer);
+        <bool>::sse_encode(self.fill_area, serializer);
+        <f64>::sse_encode(self.fill_opacity, serializer);
+        <Option<String>>::sse_encode(self.fill_color, serializer);
+        <Vec<String>>::sse_encode(self.slice_colors, serializer);
     }
 }
 

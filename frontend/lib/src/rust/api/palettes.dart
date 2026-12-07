@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `colors_by_name`, `find_graph`, `init_curve_props`, `init_function_props`, `is_builtin_name`, `next_color_for_siblings`, `next_combined_color`, `palette_by_name`
+// These functions are ignored because they are not marked as `pub`: `colors_by_name`, `find_graph`, `init_curve_props`, `init_function_props`, `is_builtin_name`, `next_color_for_siblings`, `next_combined_color`, `palette_by_name`, `resolved_pie_colors`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `eq`, `fmt`
 
 /// All palettes for the inspector: built-ins first, then user customs.

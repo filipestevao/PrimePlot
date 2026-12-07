@@ -110,6 +110,40 @@ pub struct GraphProperties {
     /// Render legend text in bold.
     #[serde(default)]
     pub legend_bold: bool,
+    /// Chart family: `"XY"` (default Cartesian), `"Bar"`, or `"Pie"`.
+    #[serde(default = "default_chart_type")]
+    pub chart_type: String,
+    /// Bar orientation: `"Vertical"` (default) or `"Horizontal"`.
+    #[serde(default = "default_bar_orientation")]
+    pub bar_orientation: String,
+    /// Bar grouping: `"Grouped"` (default), `"Stacked"`, or `"Stacked100"`.
+    #[serde(default = "default_bar_mode")]
+    pub bar_mode: String,
+    /// Group fill fraction for bars (`0.1..=1.0`).
+    #[serde(default = "default_bar_width")]
+    pub bar_width: f64,
+    /// Bar outline stroke in logical pixels.
+    #[serde(default = "default_bar_border_width")]
+    pub bar_border_width: f64,
+    /// Draw value labels on bars.
+    #[serde(default)]
+    pub bar_show_values: bool,
+    /// Pie hole radius as a fraction of the outer radius (`0.0..=0.8`).
+    #[serde(default = "default_pie_donut_ratio")]
+    pub pie_donut_ratio: f64,
+    /// First slice angle in degrees (`-90.0` = 12 o'clock).
+    #[serde(default = "default_pie_start_angle")]
+    pub pie_start_angle: f64,
+    /// Pie slice label content: `"Label + Percent"`, `"Percent"`, `"Value"`,
+    /// `"Label"`, or `"None"`.
+    #[serde(default = "default_pie_label_mode")]
+    pub pie_label_mode: String,
+    /// Draw slice separator strokes.
+    #[serde(default = "default_pie_show_outline")]
+    pub pie_show_outline: bool,
+    /// Active palette name for pie slices (built-in or custom).
+    #[serde(default = "default_pie_palette")]
+    pub pie_palette: String,
 }
 
 fn default_number_notation() -> String {
@@ -142,6 +176,54 @@ fn default_tick_font_size() -> f64 {
 
 fn default_title_padding() -> f64 {
     20.0
+}
+
+fn default_chart_type() -> String {
+    "XY".to_string()
+}
+
+fn default_bar_orientation() -> String {
+    "Vertical".to_string()
+}
+
+fn default_bar_mode() -> String {
+    "Grouped".to_string()
+}
+
+fn default_bar_width() -> f64 {
+    0.72
+}
+
+fn default_bar_border_width() -> f64 {
+    0.0
+}
+
+fn default_pie_donut_ratio() -> f64 {
+    0.0
+}
+
+fn default_pie_start_angle() -> f64 {
+    -90.0
+}
+
+fn default_pie_label_mode() -> String {
+    "Label + Percent".to_string()
+}
+
+fn default_pie_show_outline() -> bool {
+    true
+}
+
+fn default_pie_palette() -> String {
+    "Tab10".to_string()
+}
+
+fn default_series_type() -> String {
+    "Auto".to_string()
+}
+
+fn default_fill_opacity() -> f64 {
+    0.25
 }
 
 impl Default for GraphProperties {
@@ -187,6 +269,17 @@ impl Default for GraphProperties {
             legend_border_color: None,
             legend_background_color: None,
             legend_bold: false,
+            chart_type: default_chart_type(),
+            bar_orientation: default_bar_orientation(),
+            bar_mode: default_bar_mode(),
+            bar_width: default_bar_width(),
+            bar_border_width: default_bar_border_width(),
+            bar_show_values: false,
+            pie_donut_ratio: default_pie_donut_ratio(),
+            pie_start_angle: default_pie_start_angle(),
+            pie_label_mode: default_pie_label_mode(),
+            pie_show_outline: default_pie_show_outline(),
+            pie_palette: default_pie_palette(),
         }
     }
 }
@@ -233,6 +326,25 @@ pub struct TableProperties {
     /// Error bar color override. `None` = uses the line color.
     #[serde(default)]
     pub error_bar_color: Option<String>,
+    /// Effective series type: `"Auto"` (follows the graph), `"Line"`, or
+    /// `"Bar"`. Enables mixed Bar + XY/Area Cartesian graphs.
+    #[serde(default = "default_series_type")]
+    pub series_type: String,
+    /// Bar outline color. `None` = axis/contrasting stroke.
+    #[serde(default)]
+    pub bar_border_color: Option<String>,
+    /// Shade the area beneath a Line/XY curve.
+    #[serde(default)]
+    pub fill_area: bool,
+    /// Area fill opacity (`0.05..=1.0`).
+    #[serde(default = "default_fill_opacity")]
+    pub fill_opacity: f64,
+    /// Area fill color. `None` follows `line_color`.
+    #[serde(default)]
+    pub fill_color: Option<String>,
+    /// Per-slice color overrides for Pie charts (empty = use `pie_palette`).
+    #[serde(default)]
+    pub slice_colors: Vec<String>,
 }
 
 impl Default for TableProperties {
@@ -250,6 +362,12 @@ impl Default for TableProperties {
             legend_latex: false,
             show_error_bars: default_show_error_bars(),
             error_bar_color: None,
+            series_type: default_series_type(),
+            bar_border_color: None,
+            fill_area: false,
+            fill_opacity: default_fill_opacity(),
+            fill_color: None,
+            slice_colors: Vec::new(),
         }
     }
 }
@@ -278,6 +396,15 @@ pub struct FunctionProperties {
     /// Rich-text (LaTeX) rendering for the legend display name.
     #[serde(default)]
     pub legend_latex: bool,
+    /// Shade the area beneath the curve.
+    #[serde(default)]
+    pub fill_area: bool,
+    /// Area fill opacity (`0.05..=1.0`).
+    #[serde(default = "default_fill_opacity")]
+    pub fill_opacity: f64,
+    /// Area fill color. `None` follows `line_color`.
+    #[serde(default)]
+    pub fill_color: Option<String>,
 }
 
 fn default_legend_name() -> String {
@@ -328,6 +455,9 @@ impl Default for FunctionProperties {
             line_thickness: default_line_thickness(),
             line_style: default_line_style(),
             legend_latex: false,
+            fill_area: false,
+            fill_opacity: default_fill_opacity(),
+            fill_color: None,
         }
     }
 }
@@ -728,5 +858,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(legacy.aspect_ratio, None);
+    }
+
+    #[test]
+    fn phase8_chart_and_fill_props_migrate_with_defaults() {
+        let graph: GraphProperties = serde_json::from_str(
+            r#"{"x_min":null,"x_max":null,"y_min":null,"y_max":null,"x_visible":true,"y_visible":true,"x_scale":"Linear","y_scale":"Linear","x_label":"X","y_label":"Y","aspect_ratio":null,"show_grid":true,"show_legend":true,"legend_position":"Top Right"}"#,
+        )
+        .unwrap();
+        assert_eq!(graph.chart_type, "XY");
+        assert_eq!(graph.bar_orientation, "Vertical");
+        assert_eq!(graph.bar_mode, "Grouped");
+        assert_eq!(graph.bar_width, 0.72);
+        assert_eq!(graph.bar_border_width, 0.0);
+        assert!(!graph.bar_show_values);
+        assert_eq!(graph.pie_donut_ratio, 0.0);
+        assert_eq!(graph.pie_start_angle, -90.0);
+        assert_eq!(graph.pie_label_mode, "Label + Percent");
+        assert!(graph.pie_show_outline);
+        assert_eq!(graph.pie_palette, "Tab10");
+
+        let table: TableProperties = serde_json::from_str(
+            r##"{"legend_display_name":"Series","line_style":"Full","line_thickness":2.5,"line_visible":true,"marker_type":"Circle","marker_visible":false,"line_color":"#1F77B4","marker_color":"#000000"}"##,
+        )
+        .unwrap();
+        assert_eq!(table.series_type, "Auto");
+        assert_eq!(table.bar_border_color, None);
+        assert!(!table.fill_area);
+        assert_eq!(table.fill_opacity, 0.25);
+        assert_eq!(table.fill_color, None);
+        assert!(table.slice_colors.is_empty());
+
+        let function: FunctionProperties =
+            serde_json::from_str(r#"{"equation":"x"}"#).unwrap();
+        assert!(!function.fill_area);
+        assert_eq!(function.fill_opacity, 0.25);
+        assert_eq!(function.fill_color, None);
+
+        // Fresh properties expose the same defaults.
+        let fresh = GraphProperties::default();
+        assert_eq!(fresh.chart_type, "XY");
+        assert_eq!(fresh.pie_label_mode, "Label + Percent");
+        assert_eq!(fresh.pie_palette, "Tab10");
+        let fresh = TableProperties::default();
+        assert_eq!(fresh.series_type, "Auto");
+        assert_eq!(fresh.fill_opacity, 0.25);
+        assert!(fresh.slice_colors.is_empty());
+        let fresh = FunctionProperties::default();
+        assert_eq!(fresh.fill_opacity, 0.25);
     }
 }

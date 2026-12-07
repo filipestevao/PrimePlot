@@ -2692,8 +2692,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FunctionProperties dco_decode_function_properties(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return FunctionProperties(
       equation: dco_decode_String(arr[0]),
       legendDisplayName: dco_decode_String(arr[1]),
@@ -2704,6 +2704,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lineThickness: dco_decode_f_64(arr[6]),
       lineStyle: dco_decode_String(arr[7]),
       legendLatex: dco_decode_bool(arr[8]),
+      fillArea: dco_decode_bool(arr[9]),
+      fillOpacity: dco_decode_f_64(arr[10]),
+      fillColor: dco_decode_opt_String(arr[11]),
     );
   }
 
@@ -2711,8 +2714,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   GraphProperties dco_decode_graph_properties(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 38)
-      throw Exception('unexpected arr length: expect 38 but see ${arr.length}');
+    if (arr.length != 49)
+      throw Exception('unexpected arr length: expect 49 but see ${arr.length}');
     return GraphProperties(
       xMin: dco_decode_opt_box_autoadd_f_64(arr[0]),
       xMax: dco_decode_opt_box_autoadd_f_64(arr[1]),
@@ -2752,6 +2755,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       legendBorderColor: dco_decode_opt_String(arr[35]),
       legendBackgroundColor: dco_decode_opt_String(arr[36]),
       legendBold: dco_decode_bool(arr[37]),
+      chartType: dco_decode_String(arr[38]),
+      barOrientation: dco_decode_String(arr[39]),
+      barMode: dco_decode_String(arr[40]),
+      barWidth: dco_decode_f_64(arr[41]),
+      barBorderWidth: dco_decode_f_64(arr[42]),
+      barShowValues: dco_decode_bool(arr[43]),
+      pieDonutRatio: dco_decode_f_64(arr[44]),
+      pieStartAngle: dco_decode_f_64(arr[45]),
+      pieLabelMode: dco_decode_String(arr[46]),
+      pieShowOutline: dco_decode_bool(arr[47]),
+      piePalette: dco_decode_String(arr[48]),
     );
   }
 
@@ -2917,8 +2931,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TableProperties dco_decode_table_properties(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return TableProperties(
       legendDisplayName: dco_decode_String(arr[0]),
       lineStyle: dco_decode_String(arr[1]),
@@ -2932,6 +2946,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       legendLatex: dco_decode_bool(arr[9]),
       showErrorBars: dco_decode_bool(arr[10]),
       errorBarColor: dco_decode_opt_String(arr[11]),
+      seriesType: dco_decode_String(arr[12]),
+      barBorderColor: dco_decode_opt_String(arr[13]),
+      fillArea: dco_decode_bool(arr[14]),
+      fillOpacity: dco_decode_f_64(arr[15]),
+      fillColor: dco_decode_opt_String(arr[16]),
+      sliceColors: dco_decode_list_String(arr[17]),
     );
   }
 
@@ -3131,6 +3151,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lineThickness = sse_decode_f_64(deserializer);
     var var_lineStyle = sse_decode_String(deserializer);
     var var_legendLatex = sse_decode_bool(deserializer);
+    var var_fillArea = sse_decode_bool(deserializer);
+    var var_fillOpacity = sse_decode_f_64(deserializer);
+    var var_fillColor = sse_decode_opt_String(deserializer);
     return FunctionProperties(
       equation: var_equation,
       legendDisplayName: var_legendDisplayName,
@@ -3141,6 +3164,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lineThickness: var_lineThickness,
       lineStyle: var_lineStyle,
       legendLatex: var_legendLatex,
+      fillArea: var_fillArea,
+      fillOpacity: var_fillOpacity,
+      fillColor: var_fillColor,
     );
   }
 
@@ -3185,6 +3211,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_legendBorderColor = sse_decode_opt_String(deserializer);
     var var_legendBackgroundColor = sse_decode_opt_String(deserializer);
     var var_legendBold = sse_decode_bool(deserializer);
+    var var_chartType = sse_decode_String(deserializer);
+    var var_barOrientation = sse_decode_String(deserializer);
+    var var_barMode = sse_decode_String(deserializer);
+    var var_barWidth = sse_decode_f_64(deserializer);
+    var var_barBorderWidth = sse_decode_f_64(deserializer);
+    var var_barShowValues = sse_decode_bool(deserializer);
+    var var_pieDonutRatio = sse_decode_f_64(deserializer);
+    var var_pieStartAngle = sse_decode_f_64(deserializer);
+    var var_pieLabelMode = sse_decode_String(deserializer);
+    var var_pieShowOutline = sse_decode_bool(deserializer);
+    var var_piePalette = sse_decode_String(deserializer);
     return GraphProperties(
       xMin: var_xMin,
       xMax: var_xMax,
@@ -3224,6 +3261,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       legendBorderColor: var_legendBorderColor,
       legendBackgroundColor: var_legendBackgroundColor,
       legendBold: var_legendBold,
+      chartType: var_chartType,
+      barOrientation: var_barOrientation,
+      barMode: var_barMode,
+      barWidth: var_barWidth,
+      barBorderWidth: var_barBorderWidth,
+      barShowValues: var_barShowValues,
+      pieDonutRatio: var_pieDonutRatio,
+      pieStartAngle: var_pieStartAngle,
+      pieLabelMode: var_pieLabelMode,
+      pieShowOutline: var_pieShowOutline,
+      piePalette: var_piePalette,
     );
   }
 
@@ -3464,6 +3512,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_legendLatex = sse_decode_bool(deserializer);
     var var_showErrorBars = sse_decode_bool(deserializer);
     var var_errorBarColor = sse_decode_opt_String(deserializer);
+    var var_seriesType = sse_decode_String(deserializer);
+    var var_barBorderColor = sse_decode_opt_String(deserializer);
+    var var_fillArea = sse_decode_bool(deserializer);
+    var var_fillOpacity = sse_decode_f_64(deserializer);
+    var var_fillColor = sse_decode_opt_String(deserializer);
+    var var_sliceColors = sse_decode_list_String(deserializer);
     return TableProperties(
       legendDisplayName: var_legendDisplayName,
       lineStyle: var_lineStyle,
@@ -3477,6 +3531,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       legendLatex: var_legendLatex,
       showErrorBars: var_showErrorBars,
       errorBarColor: var_errorBarColor,
+      seriesType: var_seriesType,
+      barBorderColor: var_barBorderColor,
+      fillArea: var_fillArea,
+      fillOpacity: var_fillOpacity,
+      fillColor: var_fillColor,
+      sliceColors: var_sliceColors,
     );
   }
 
@@ -3672,6 +3732,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.lineThickness, serializer);
     sse_encode_String(self.lineStyle, serializer);
     sse_encode_bool(self.legendLatex, serializer);
+    sse_encode_bool(self.fillArea, serializer);
+    sse_encode_f_64(self.fillOpacity, serializer);
+    sse_encode_opt_String(self.fillColor, serializer);
   }
 
   @protected
@@ -3718,6 +3781,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.legendBorderColor, serializer);
     sse_encode_opt_String(self.legendBackgroundColor, serializer);
     sse_encode_bool(self.legendBold, serializer);
+    sse_encode_String(self.chartType, serializer);
+    sse_encode_String(self.barOrientation, serializer);
+    sse_encode_String(self.barMode, serializer);
+    sse_encode_f_64(self.barWidth, serializer);
+    sse_encode_f_64(self.barBorderWidth, serializer);
+    sse_encode_bool(self.barShowValues, serializer);
+    sse_encode_f_64(self.pieDonutRatio, serializer);
+    sse_encode_f_64(self.pieStartAngle, serializer);
+    sse_encode_String(self.pieLabelMode, serializer);
+    sse_encode_bool(self.pieShowOutline, serializer);
+    sse_encode_String(self.piePalette, serializer);
   }
 
   @protected
@@ -3933,6 +4007,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.legendLatex, serializer);
     sse_encode_bool(self.showErrorBars, serializer);
     sse_encode_opt_String(self.errorBarColor, serializer);
+    sse_encode_String(self.seriesType, serializer);
+    sse_encode_opt_String(self.barBorderColor, serializer);
+    sse_encode_bool(self.fillArea, serializer);
+    sse_encode_f_64(self.fillOpacity, serializer);
+    sse_encode_opt_String(self.fillColor, serializer);
+    sse_encode_list_String(self.sliceColors, serializer);
   }
 
   @protected

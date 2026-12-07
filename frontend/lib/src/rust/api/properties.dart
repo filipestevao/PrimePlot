@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clear_all_property_stores`, `default_function_color`, `default_function_xmax`, `default_function_xmin`, `default_legend_font_size`, `default_legend_name`, `default_legend_opacity`, `default_legend_show_border`, `default_line_style`, `default_line_thickness`, `default_marker_size`, `default_num_samples`, `default_number_notation`, `default_scientific_threshold`, `default_show_error_bars`, `default_tick_font_size`, `default_title_font_size`, `default_title_padding`, `get_folder_store`, `get_function_store`, `get_graph_store`, `get_shape_store`, `get_table_store`, `migrate_legacy_color_defaults`, `restore_folder_props`, `restore_function_props`, `restore_graph_props`, `restore_shape_props`, `restore_single_folder`, `restore_single_function`, `restore_single_graph`, `restore_single_shape`, `restore_single_table`, `restore_table_props`, `snapshot_folder_props`, `snapshot_function_props`, `snapshot_graph_props`, `snapshot_shape_props`, `snapshot_table_props`
+// These functions are ignored because they are not marked as `pub`: `clear_all_property_stores`, `default_bar_border_width`, `default_bar_mode`, `default_bar_orientation`, `default_bar_width`, `default_chart_type`, `default_fill_opacity`, `default_function_color`, `default_function_xmax`, `default_function_xmin`, `default_legend_font_size`, `default_legend_name`, `default_legend_opacity`, `default_legend_show_border`, `default_line_style`, `default_line_thickness`, `default_marker_size`, `default_num_samples`, `default_number_notation`, `default_pie_donut_ratio`, `default_pie_label_mode`, `default_pie_palette`, `default_pie_show_outline`, `default_pie_start_angle`, `default_scientific_threshold`, `default_series_type`, `default_show_error_bars`, `default_tick_font_size`, `default_title_font_size`, `default_title_padding`, `get_folder_store`, `get_function_store`, `get_graph_store`, `get_shape_store`, `get_table_store`, `migrate_legacy_color_defaults`, `restore_folder_props`, `restore_function_props`, `restore_graph_props`, `restore_shape_props`, `restore_single_folder`, `restore_single_function`, `restore_single_graph`, `restore_single_shape`, `restore_single_table`, `restore_table_props`, `snapshot_folder_props`, `snapshot_function_props`, `snapshot_graph_props`, `snapshot_shape_props`, `snapshot_table_props`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 FolderProperties getFolderProperties({required String nodeId}) =>
@@ -104,6 +104,15 @@ class FunctionProperties {
   /// Rich-text (LaTeX) rendering for the legend display name.
   final bool legendLatex;
 
+  /// Shade the area beneath the curve.
+  final bool fillArea;
+
+  /// Area fill opacity (`0.05..=1.0`).
+  final double fillOpacity;
+
+  /// Area fill color. `None` follows `line_color`.
+  final String? fillColor;
+
   const FunctionProperties({
     required this.equation,
     required this.legendDisplayName,
@@ -114,6 +123,9 @@ class FunctionProperties {
     required this.lineThickness,
     required this.lineStyle,
     required this.legendLatex,
+    required this.fillArea,
+    required this.fillOpacity,
+    this.fillColor,
   });
 
   static Future<FunctionProperties> default_() =>
@@ -129,7 +141,10 @@ class FunctionProperties {
       lineColor.hashCode ^
       lineThickness.hashCode ^
       lineStyle.hashCode ^
-      legendLatex.hashCode;
+      legendLatex.hashCode ^
+      fillArea.hashCode ^
+      fillOpacity.hashCode ^
+      fillColor.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -144,7 +159,10 @@ class FunctionProperties {
           lineColor == other.lineColor &&
           lineThickness == other.lineThickness &&
           lineStyle == other.lineStyle &&
-          legendLatex == other.legendLatex;
+          legendLatex == other.legendLatex &&
+          fillArea == other.fillArea &&
+          fillOpacity == other.fillOpacity &&
+          fillColor == other.fillColor;
 }
 
 class GraphProperties {
@@ -236,6 +254,40 @@ class GraphProperties {
   /// Render legend text in bold.
   final bool legendBold;
 
+  /// Chart family: `"XY"` (default Cartesian), `"Bar"`, or `"Pie"`.
+  final String chartType;
+
+  /// Bar orientation: `"Vertical"` (default) or `"Horizontal"`.
+  final String barOrientation;
+
+  /// Bar grouping: `"Grouped"` (default), `"Stacked"`, or `"Stacked100"`.
+  final String barMode;
+
+  /// Group fill fraction for bars (`0.1..=1.0`).
+  final double barWidth;
+
+  /// Bar outline stroke in logical pixels.
+  final double barBorderWidth;
+
+  /// Draw value labels on bars.
+  final bool barShowValues;
+
+  /// Pie hole radius as a fraction of the outer radius (`0.0..=0.8`).
+  final double pieDonutRatio;
+
+  /// First slice angle in degrees (`-90.0` = 12 o'clock).
+  final double pieStartAngle;
+
+  /// Pie slice label content: `"Label + Percent"`, `"Percent"`, `"Value"`,
+  /// `"Label"`, or `"None"`.
+  final String pieLabelMode;
+
+  /// Draw slice separator strokes.
+  final bool pieShowOutline;
+
+  /// Active palette name for pie slices (built-in or custom).
+  final String piePalette;
+
   const GraphProperties({
     this.xMin,
     this.xMax,
@@ -275,6 +327,17 @@ class GraphProperties {
     this.legendBorderColor,
     this.legendBackgroundColor,
     required this.legendBold,
+    required this.chartType,
+    required this.barOrientation,
+    required this.barMode,
+    required this.barWidth,
+    required this.barBorderWidth,
+    required this.barShowValues,
+    required this.pieDonutRatio,
+    required this.pieStartAngle,
+    required this.pieLabelMode,
+    required this.pieShowOutline,
+    required this.piePalette,
   });
 
   static Future<GraphProperties> default_() =>
@@ -319,7 +382,18 @@ class GraphProperties {
       legendShowBorder.hashCode ^
       legendBorderColor.hashCode ^
       legendBackgroundColor.hashCode ^
-      legendBold.hashCode;
+      legendBold.hashCode ^
+      chartType.hashCode ^
+      barOrientation.hashCode ^
+      barMode.hashCode ^
+      barWidth.hashCode ^
+      barBorderWidth.hashCode ^
+      barShowValues.hashCode ^
+      pieDonutRatio.hashCode ^
+      pieStartAngle.hashCode ^
+      pieLabelMode.hashCode ^
+      pieShowOutline.hashCode ^
+      piePalette.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -363,7 +437,18 @@ class GraphProperties {
           legendShowBorder == other.legendShowBorder &&
           legendBorderColor == other.legendBorderColor &&
           legendBackgroundColor == other.legendBackgroundColor &&
-          legendBold == other.legendBold;
+          legendBold == other.legendBold &&
+          chartType == other.chartType &&
+          barOrientation == other.barOrientation &&
+          barMode == other.barMode &&
+          barWidth == other.barWidth &&
+          barBorderWidth == other.barBorderWidth &&
+          barShowValues == other.barShowValues &&
+          pieDonutRatio == other.pieDonutRatio &&
+          pieStartAngle == other.pieStartAngle &&
+          pieLabelMode == other.pieLabelMode &&
+          pieShowOutline == other.pieShowOutline &&
+          piePalette == other.piePalette;
 }
 
 class ShapeProperties {
@@ -407,6 +492,25 @@ class TableProperties {
   /// Error bar color override. `None` = uses the line color.
   final String? errorBarColor;
 
+  /// Effective series type: `"Auto"` (follows the graph), `"Line"`, or
+  /// `"Bar"`. Enables mixed Bar + XY/Area Cartesian graphs.
+  final String seriesType;
+
+  /// Bar outline color. `None` = axis/contrasting stroke.
+  final String? barBorderColor;
+
+  /// Shade the area beneath a Line/XY curve.
+  final bool fillArea;
+
+  /// Area fill opacity (`0.05..=1.0`).
+  final double fillOpacity;
+
+  /// Area fill color. `None` follows `line_color`.
+  final String? fillColor;
+
+  /// Per-slice color overrides for Pie charts (empty = use `pie_palette`).
+  final List<String> sliceColors;
+
   const TableProperties({
     required this.legendDisplayName,
     required this.lineStyle,
@@ -420,6 +524,12 @@ class TableProperties {
     required this.legendLatex,
     required this.showErrorBars,
     this.errorBarColor,
+    required this.seriesType,
+    this.barBorderColor,
+    required this.fillArea,
+    required this.fillOpacity,
+    this.fillColor,
+    required this.sliceColors,
   });
 
   static Future<TableProperties> default_() =>
@@ -438,7 +548,13 @@ class TableProperties {
       markerSize.hashCode ^
       legendLatex.hashCode ^
       showErrorBars.hashCode ^
-      errorBarColor.hashCode;
+      errorBarColor.hashCode ^
+      seriesType.hashCode ^
+      barBorderColor.hashCode ^
+      fillArea.hashCode ^
+      fillOpacity.hashCode ^
+      fillColor.hashCode ^
+      sliceColors.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -456,5 +572,11 @@ class TableProperties {
           markerSize == other.markerSize &&
           legendLatex == other.legendLatex &&
           showErrorBars == other.showErrorBars &&
-          errorBarColor == other.errorBarColor;
+          errorBarColor == other.errorBarColor &&
+          seriesType == other.seriesType &&
+          barBorderColor == other.barBorderColor &&
+          fillArea == other.fillArea &&
+          fillOpacity == other.fillOpacity &&
+          fillColor == other.fillColor &&
+          sliceColors == other.sliceColors;
 }
