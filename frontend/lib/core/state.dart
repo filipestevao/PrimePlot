@@ -315,6 +315,11 @@ class ProjectState {
   /// Mirrors the viewport crosshair readout for the status bar.
   final ValueNotifier<Offset?> cursorCoords = ValueNotifier(null);
 
+  /// Category label under the crosshair on a categorical bar chart, and the
+  /// numeric value along the value axis. Null on continuous charts.
+  final ValueNotifier<String?> cursorCategory = ValueNotifier(null);
+  final ValueNotifier<double?> cursorValue = ValueNotifier(null);
+
   /// Stable key for the exportable figure (RepaintBoundary around the
   /// painted canvas, excluding crosshair/marquee overlays).
   final GlobalKey canvasCaptureKey = GlobalKey();
@@ -322,6 +327,10 @@ class ProjectState {
   /// Figure export background: ON skips the chart page fill entirely
   /// (transparent PNG). Toggled transiently during capture, then restored.
   final ValueNotifier<bool> exportTransparent = ValueNotifier(false);
+
+  /// True while a PNG/clipboard capture is being rendered. The canvas
+  /// suppresses selection dimming so exports are always publication-ready.
+  final ValueNotifier<bool> exportingFigure = ValueNotifier(false);
 
   /// App version for the title bar / About dialog (loaded once at startup).
   String appVersion = '';

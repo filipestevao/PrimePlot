@@ -18,7 +18,9 @@ Future<Uint8List?> captureCanvasPng({
 }) async {
   final st = ProjectState.instance;
   final prev = st.exportTransparent.value;
+  final prevExporting = st.exportingFigure.value;
   st.exportTransparent.value = transparentBackground;
+  st.exportingFigure.value = true;
   try {
     // Let the repaint with the export background land first.
     await Future.delayed(const Duration(milliseconds: 150));
@@ -29,5 +31,6 @@ Future<Uint8List?> captureCanvasPng({
     return data?.buffer.asUint8List();
   } finally {
     st.exportTransparent.value = prev;
+    st.exportingFigure.value = prevExporting;
   }
 }

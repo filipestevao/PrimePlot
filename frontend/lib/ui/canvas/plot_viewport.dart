@@ -31,6 +31,10 @@ class PlotViewport extends StatefulWidget {
   /// painter's reservation so gestures map exactly to what is painted.
   final double legendReservedRight;
 
+  /// Shared bar layout (null for pure XY charts). Categorical bar axes are
+  /// always linear and use the same margins as the painter.
+  final BarBounds? barBounds;
+
   const PlotViewport({
     super.key,
     required this.xSeries,
@@ -39,6 +43,7 @@ class PlotViewport extends StatefulWidget {
     required this.plotId,
     required this.child,
     this.legendReservedRight = 0.0,
+    this.barBounds,
   });
 
   @override
@@ -55,12 +60,15 @@ class _PlotViewportState extends State<PlotViewport> {
   bool get _canNavigate =>
       widget.plotId != null && widget.graphProps != null;
 
-  PlotView? _resolve() {
+  PlotView? _resolve([Size? size]) {
+    final boxSize = size ?? _boxSize();
     return resolvePlotView(
       xSeries: widget.xSeries,
       ySeries: widget.ySeries,
       graphProps: widget.graphProps,
       legendReservedRight: widget.legendReservedRight,
+      barBounds: widget.barBounds,
+      canvasWidth: boxSize?.width,
     );
   }
 
@@ -71,17 +79,55 @@ class _PlotViewportState extends State<PlotViewport> {
     return size;
   }
 
-  /// Mirrors the crosshair data position to the status bar.
+  /// Mirrors the crosshair data position to the status bar. Categorical bar
+  /// charts additionally report the label under the cursor and the value on
+  /// the value axis.
   void _publishCursor(Offset? local) {
     final st = ProjectState.instance;
     if (local == null) {
       if (st.cursorCoords.value != null) st.cursorCoords.value = null;
+      st.cursorCategory.value = null;
+      st.cursorValue.value = null;
       return;
     }
     final view = _resolve();
     final size = _boxSize();
     if (view == null || size == null) return;
-    st.cursorCoords.value = screenToData(local, size, view);
+    final data = screenToData(local, size, view);
+    st.cursorCoords.value = data;
+
+    final bounds = widget.barBounds;
+    if (data == null ||
+        bounds == null ||
+        !bounds.hasCategories ||
+        !view.plotRect(size).contains(local)) {
+      st.cursorCategory.value = null;
+      st.cursorValue.value = null;
+      return;
+    }
+
+    final horizontal = bounds.orientation == BarOrientation.horizontal;
+    final categoryAxis = horizontal ? data.dy : data.dx;
+    var bestIndex = -1;
+    var bestDistance = double.infinity;
+    for (var i = 0; i < bounds.centers.length; i++) {
+      final center = bounds.centers[i];
+      if (!center.isFinite) continue;
+      final distance = (categoryAxis - center).abs();
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        bestIndex = i;
+      }
+    }
+    if (bestIndex < 0 || bestDistance > bounds.slotWidth / 2 + 1e-9) {
+      st.cursorCategory.value = null;
+      st.cursorValue.value = null;
+      return;
+    }
+    st.cursorCategory.value = bestIndex < bounds.labels.length
+        ? bounds.labels[bestIndex]
+        : null;
+    st.cursorValue.value = horizontal ? data.dx : data.dy;
   }
 
   void _write(RawLimits raw) {

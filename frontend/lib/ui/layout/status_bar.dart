@@ -30,6 +30,8 @@ class StatusBar extends StatelessWidget {
         st.currentFilePath,
         st.isDirty,
         st.cursorCoords,
+        st.cursorCategory,
+        st.cursorValue,
       ]),
       builder: (context, _) {
         final file = st.displayFileName;
@@ -38,6 +40,11 @@ class StatusBar extends StatelessWidget {
         final coordText = coords == null
             ? 'X: —   Y: —'
             : 'X: ${_fmt(coords.dx)}   Y: ${_fmt(coords.dy)}';
+        final category = st.cursorCategory.value;
+        final barValue = st.cursorValue.value;
+        final barText = category != null && barValue != null
+            ? '$category: ${_fmt(barValue)}'
+            : null;
         final style = TextStyle(
           fontSize: 11,
           color: PrimeTheme.textSecondary,
@@ -57,6 +64,17 @@ class StatusBar extends StatelessWidget {
               const SizedBox(width: 12),
               Text('${st.nodeCount} nodes', style: style),
               const Spacer(),
+              if (barText != null) ...[
+                Text(
+                  barText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: PrimeTheme.primaryAccent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 14),
+              ],
               Text(
                 coordText,
                 style: TextStyle(

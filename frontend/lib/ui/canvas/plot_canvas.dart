@@ -3,6 +3,7 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../../core/latex_symbols.dart';
@@ -142,6 +143,19 @@ String _legendSeriesName(
   return name;
 }
 
+/// Resolves a dataset's effective Cartesian series type. `Auto` follows the
+/// parent graph (`Bar` when `chartType == "Bar"`, otherwise Line).
+String _effectiveSeriesType(
+  TableProperties props,
+  GraphProperties? graphProps,
+) {
+  final raw = props.seriesType.trim().toLowerCase();
+  if (raw == 'bar') return 'Bar';
+  if (raw == 'line' || raw == 'xy' || raw == 'area') return 'Line';
+  final chart = (graphProps?.chartType ?? 'XY').trim().toLowerCase();
+  return chart == 'bar' ? 'Bar' : 'Line';
+}
+
 /// Right margin reserved by an `Outside Right` legend; 0 otherwise (and for
 /// the in-plot positions). Must match the painter's reservation.
 double _legendReservedRight(
@@ -154,11 +168,7 @@ double _legendReservedRight(
     return 0;
   }
   if (names.isEmpty) return 0;
-  final layout = _legendLayout(
-    names,
-    fontSize,
-    bold: gp?.legendBold ?? false,
-  );
+  final layout = _legendLayout(names, fontSize, bold: gp?.legendBold ?? false);
   return layout.boxWidth + layout.padding * 2;
 }
 
@@ -170,6 +180,13 @@ class _ResolvedTable {
     required this.ys,
     required this.xErrors,
     required this.yErrors,
+    required this.labels,
+    required this.xRaw,
+    required this.yColumns,
+    required this.xErrorsRaw,
+    required this.yErrorsRaw,
+    required this.rowCount,
+    required this.hasTextColumn,
   });
 
   final String name;
@@ -177,6 +194,71 @@ class _ResolvedTable {
   final List<double> ys;
   final List<double> xErrors;
   final List<double> yErrors;
+
+  /// Row-aligned category labels (Text → formatted X → `"1..N"`).
+  final List<String> labels;
+
+  /// Row-aligned numeric X values (`NaN` for Text cells).
+  final List<double> xRaw;
+
+  /// Every Y-role column, row-aligned. Wide tables contribute one bar
+  /// series per Y column.
+  final List<({String name, List<double> values})> yColumns;
+
+  /// Row-aligned error magnitudes (never compacted), one pair per source
+  /// column. Empty when the table has no matching error column.
+  final List<double> xErrorsRaw;
+  final List<double> yErrorsRaw;
+
+  final int rowCount;
+
+  /// True when the table owns a Text column (categorical bar axis).
+  final bool hasTextColumn;
+}
+
+/// One bar series: a Dataset's Y column with its resolved style.
+class _BarSeries {
+  const _BarSeries({
+    required this.tableId,
+    required this.name,
+    required this.values,
+    required this.errors,
+    required this.colorHex,
+    required this.borderColorHex,
+    required this.borderWidth,
+    required this.showValues,
+    required this.showErrors,
+    required this.errorColorHex,
+  });
+
+  final String tableId;
+  final String name;
+
+  /// Row-aligned values (`NaN` = missing cell).
+  final List<double> values;
+
+  /// Row-aligned error magnitudes (`0` = no bar); already matched to the
+  /// active orientation (`±Y` vertical / `±X` horizontal).
+  final List<double> errors;
+
+  final String colorHex;
+  final String? borderColorHex;
+  final double borderWidth;
+  final bool showValues;
+  final bool showErrors;
+  final String? errorColorHex;
+}
+
+/// One stacked/grouped bar segment in value-axis units.
+class _BarSegment {
+  final double start;
+  final double end;
+
+  /// Raw value (or normalized percentage in Stacked100 mode) shown by
+  /// `barShowValues` labels.
+  final double labelValue;
+
+  const _BarSegment(this.start, this.end, this.labelValue);
 }
 
 class PlotCanvas extends StatelessWidget {
@@ -191,6 +273,7 @@ class PlotCanvas extends StatelessWidget {
         ProjectState.instance.refreshCanvas,
         ProjectState.instance.projectTree,
         ProjectState.instance.exportTransparent,
+        ProjectState.instance.exportingFigure,
         ProjectState.instance.isolateActiveCurve,
         ProjectState.instance.selectedProjectNodeId,
         ProjectState.instance.decimalSeparator,
@@ -198,6 +281,7 @@ class PlotCanvas extends StatelessWidget {
       ]),
       builder: (context, _) {
         final transparent = ProjectState.instance.exportTransparent.value;
+        final exporting = ProjectState.instance.exportingFigure.value;
         // Locale fingerprint: forces painter repaint on separator/grouping
         // changes even when every data value is identical.
         final formatKey =
@@ -210,7 +294,11 @@ class PlotCanvas extends StatelessWidget {
               primaryTable = ProjectState.instance.activeTable.value;
             } else {
               primaryTable = tables.firstWhere(
-                (t) => t.columns.length >= 2 && t.columns.first.data.isNotEmpty,
+                (t) =>
+                    t.columns.length >= 2 &&
+                    t.columns.any(
+                      (c) => c.data.isNotEmpty || c.textData.isNotEmpty,
+                    ),
                 orElse: () => tables.first,
               );
             }
@@ -225,18 +313,17 @@ class PlotCanvas extends StatelessWidget {
             final selectedNode = (root != null && selectedId != null)
                 ? st.findNodeById(root, selectedId)
                 : null;
-            final selectDataset =
-                selectedNode?.nodeType == NodeType.dataset;
-            final selectFunction =
-                selectedNode?.nodeType == NodeType.function;
+            final selectDataset = selectedNode?.nodeType == NodeType.dataset;
+            final selectFunction = selectedNode?.nodeType == NodeType.function;
             final selectSeries = selectDataset || selectFunction;
-            final selectedSeriesId = selectSeries ? selectedId : null;
+            final selectedSeriesId = exporting
+                ? null
+                : (selectSeries ? selectedId : null);
             final canIsolate = selectDataset;
             final plotNode = (root != null && plotId != null)
                 ? st.findNodeById(root, plotId)
                 : null;
-            final isolating =
-                selectDataset && st.isolateActiveCurve.value;
+            final isolating = selectDataset && st.isolateActiveCurve.value;
 
             final toPlotScoped = tables.isNotEmpty
                 ? tables
@@ -249,13 +336,15 @@ class PlotCanvas extends StatelessWidget {
               includeFunctions: !isolating,
             );
             final scopedHasTabular = toPlotScoped.any(
-              (t) => t.columns.length >= 2 && t.columns.first.data.isNotEmpty,
+              (t) =>
+                  t.columns.length >= 2 &&
+                  t.columns.any(
+                    (c) => c.data.isNotEmpty || c.textData.isNotEmpty,
+                  ),
             );
 
             if (!scopedHasTabular &&
-                !seriesRefs.any(
-                  (r) => r.kind == GraphSeriesKind.function,
-                )) {
+                !seriesRefs.any((r) => r.kind == GraphSeriesKind.function)) {
               return Center(
                 child: Text(
                   'No data available to plot.',
@@ -279,23 +368,75 @@ class PlotCanvas extends StatelessWidget {
                     final resolvedTables = <String, _ResolvedTable>{};
                     for (final tableData in toPlotScoped) {
                       DTODataColumn? xCol;
-                      DTODataColumn? yCol;
                       DTODataColumn? xErrCol;
                       DTODataColumn? yErrCol;
+                      DTODataColumn? textCol;
+                      final yColumns = <DTODataColumn>[];
                       for (final col in tableData.columns) {
-                        if (col.role == DTOColumnRole.x && xCol == null) xCol = col;
-                        if (col.role == DTOColumnRole.y && yCol == null) yCol = col;
-                        if (col.role == DTOColumnRole.xError && xErrCol == null) {
+                        if (col.role == DTOColumnRole.x && xCol == null) {
+                          xCol = col;
+                        }
+                        if (col.role == DTOColumnRole.y) yColumns.add(col);
+                        if (col.role == DTOColumnRole.xError &&
+                            xErrCol == null) {
                           xErrCol = col;
                         }
-                        if (col.role == DTOColumnRole.yError && yErrCol == null) {
+                        if (col.role == DTOColumnRole.yError &&
+                            yErrCol == null) {
                           yErrCol = col;
+                        }
+                        if (col.role == DTOColumnRole.text && textCol == null) {
+                          textCol = col;
                         }
                       }
                       xCol ??= tableData.columns[0];
-                      yCol ??= tableData.columns.length > 1
-                          ? tableData.columns[1]
-                          : tableData.columns[0];
+                      final yCol = yColumns.isNotEmpty
+                          ? yColumns.first
+                          : (tableData.columns.length > 1
+                                ? tableData.columns[1]
+                                : tableData.columns[0]);
+                      if (yColumns.isEmpty) yColumns.add(yCol);
+
+                      var rowCount = 0;
+                      for (final col in tableData.columns) {
+                        rowCount = math.max(rowCount, col.data.length);
+                      }
+                      if (textCol != null) {
+                        rowCount = math.max(rowCount, textCol.textData.length);
+                      }
+
+                      final labels = <String>[];
+                      final xRaw = <double>[];
+                      for (var i = 0; i < rowCount; i++) {
+                        final text =
+                            textCol != null && i < textCol.textData.length
+                            ? textCol.textData[i]
+                            : '';
+                        if (text.trim().isNotEmpty) {
+                          labels.add(text);
+                        } else if (i < xCol.data.length &&
+                            xCol.data[i].isFinite) {
+                          labels.add(
+                            formatTickLabel(
+                              xCol.data[i],
+                              graphProps: graphProps,
+                            ),
+                          );
+                        } else {
+                          labels.add('${i + 1}');
+                        }
+                        xRaw.add(
+                          i < xCol.data.length ? xCol.data[i] : double.nan,
+                        );
+                      }
+
+                      List<double> aligned(DTODataColumn? col) {
+                        if (col == null) return const <double>[];
+                        return List<double>.generate(
+                          rowCount,
+                          (i) => i < col.data.length ? col.data[i] : double.nan,
+                        );
+                      }
 
                       final xClean = <double>[];
                       final yClean = <double>[];
@@ -335,6 +476,16 @@ class PlotCanvas extends StatelessWidget {
                         ys: yClean,
                         xErrors: hasXErr ? xErrClean : const <double>[],
                         yErrors: hasYErr ? yErrClean : const <double>[],
+                        labels: labels,
+                        xRaw: xRaw,
+                        yColumns: [
+                          for (final column in yColumns)
+                            (name: column.name, values: aligned(column)),
+                        ],
+                        xErrorsRaw: aligned(xErrCol),
+                        yErrorsRaw: aligned(yErrCol),
+                        rowCount: rowCount,
+                        hasTextColumn: textCol != null,
                       );
                     }
 
@@ -371,43 +522,105 @@ class PlotCanvas extends StatelessWidget {
                     }
 
                     final tableIds = <String>[];
+                    final barSeries = <_BarSeries>[];
+                    final barOrientation = parseBarOrientation(
+                      graphProps?.barOrientation,
+                    );
+                    final barMode = parseBarMode(graphProps?.barMode);
+                    final barWidth = (graphProps?.barWidth ?? 0.72).clamp(
+                      0.1,
+                      1.0,
+                    );
+                    final barBorderWidth = (graphProps?.barBorderWidth ?? 0.0)
+                        .clamp(0.0, 12.0);
+                    final barShowValues = graphProps?.barShowValues ?? false;
+                    var barLabels = <String>[];
+                    var barNumericCenters = <double>[];
+                    var barBasisSet = false;
+
                     for (final ref in seriesRefs) {
                       if (ref.kind == GraphSeriesKind.table) {
                         final table = resolvedTables[ref.id];
                         if (table == null) continue;
+                        TableProperties props;
+                        try {
+                          props = getTableProperties(nodeId: ref.id);
+                        } catch (_) {
+                          props = TableProperties(
+                            legendDisplayName: table.name,
+                            lineStyle: 'Full',
+                            lineThickness: 2.5,
+                            lineVisible: true,
+                            markerType: 'Circle',
+                            markerVisible: false,
+                            lineColor: '#1F77B4',
+                            markerColor: '#000000',
+                            markerSize: 4.0,
+                            legendLatex: false,
+                            showErrorBars: true,
+                            errorBarColor: null,
+                            seriesType: 'Auto',
+                            barBorderColor: null,
+                            fillArea: false,
+                            fillOpacity: 0.25,
+                            fillColor: null,
+                            sliceColors: const <String>[],
+                          );
+                        }
+
+                        if (_effectiveSeriesType(props, graphProps) == 'Bar') {
+                          if (!barBasisSet) {
+                            barBasisSet = true;
+                            barLabels =
+                                barOrientation == BarOrientation.horizontal ||
+                                    table.hasTextColumn
+                                ? table.labels
+                                : const <String>[];
+                            barNumericCenters = table.xRaw;
+                          }
+                          final errors =
+                              barOrientation == BarOrientation.vertical
+                              ? table.yErrorsRaw
+                              : table.xErrorsRaw;
+                          final singleY = table.yColumns.length == 1;
+                          for (final yColumn in table.yColumns) {
+                            var baseName = props.legendDisplayName.trim();
+                            if (baseName.isEmpty || baseName == 'Series') {
+                              baseName = table.name;
+                            }
+                            if (ProjectState.instance.getLatexMode(
+                              ref.id,
+                              'legendDisplayName',
+                            )) {
+                              baseName = substituteSymbols(baseName);
+                            }
+                            barSeries.add(
+                              _BarSeries(
+                                tableId: ref.id,
+                                name: singleY
+                                    ? baseName
+                                    : '$baseName · ${yColumn.name}',
+                                values: yColumn.values,
+                                errors: errors,
+                                colorHex: props.lineColor,
+                                borderColorHex: props.barBorderColor,
+                                borderWidth: barBorderWidth,
+                                showValues: barShowValues,
+                                showErrors: props.showErrorBars,
+                                errorColorHex: props.errorBarColor,
+                              ),
+                            );
+                          }
+                          continue;
+                        }
+
                         seriesX.add(table.xs);
                         seriesY.add(table.ys);
                         xErrorSeries.add(table.xErrors);
                         yErrorSeries.add(table.yErrors);
                         tableNames.add(table.name);
                         tableIds.add(ref.id);
-
-                        try {
-                          tableProps.add(getTableProperties(nodeId: ref.id));
-                        } catch (_) {
-                          tableProps.add(
-                            TableProperties(
-                              legendDisplayName: table.name,
-                              lineStyle: 'Full',
-                              lineThickness: 2.5,
-                              lineVisible: true,
-                              markerType: 'Circle',
-                              markerVisible: false,
-                              lineColor: '#1F77B4',
-                              markerColor: '#000000',
-                              markerSize: 4.0,
-                              legendLatex: false,
-                              showErrorBars: true,
-                              errorBarColor: null,
-                              seriesType: 'Auto',
-                              barBorderColor: null,
-                              fillArea: false,
-                              fillOpacity: 0.25,
-                              fillColor: null,
-                              sliceColors: const <String>[],
-                            ),
-                          );
-                        }
+                        tableProps.add(props);
                       } else {
                         final fn = plotNode == null
                             ? null
@@ -452,15 +665,34 @@ class PlotCanvas extends StatelessWidget {
                             errorBarColor: null,
                             seriesType: 'Auto',
                             barBorderColor: null,
-                            fillArea: false,
-                            fillOpacity: 0.25,
-                            fillColor: null,
+                            fillArea: fprops.fillArea,
+                            fillOpacity: fprops.fillOpacity,
+                            fillColor: fprops.fillColor,
                             sliceColors: const <String>[],
                           ),
                         );
                         tableNames.add(fn?.name ?? 'Series');
                       }
                     }
+
+                    final valueScale = barOrientation == BarOrientation.vertical
+                        ? plotAxisScale(graphProps?.yScale)
+                        : plotAxisScale(graphProps?.xScale);
+                    final barBounds = barSeries.isEmpty
+                        ? null
+                        : computeBarBounds(
+                            seriesValues: [
+                              for (final bar in barSeries) bar.values,
+                            ],
+                            orientation: barOrientation,
+                            mode: barMode,
+                            labels: barLabels,
+                            numericCenters: barNumericCenters,
+                            barWidth: barWidth,
+                            logValueScale:
+                                barMode != BarGroupMode.stacked100 &&
+                                valueScale == PlotAxisScale.log,
+                          );
                     final latexFields = <String>{};
                     final s = ProjectState.instance;
                     final graphNodeId = plotId;
@@ -477,7 +709,9 @@ class PlotCanvas extends StatelessWidget {
                         latexFields.add('legendDisplayName_$tid');
                       }
                     }
-                    final hasLatexLabels = latexFields.contains('xLabel') || latexFields.contains('yLabel');
+                    final hasLatexLabels =
+                        latexFields.contains('xLabel') ||
+                        latexFields.contains('yLabel');
                     final legendNames = <String>[
                       for (var i = 0; i < tableProps.length; i++)
                         if (_legendSeriesVisible(i, seriesX, tableProps[i]))
@@ -488,6 +722,8 @@ class PlotCanvas extends StatelessWidget {
                             tableIds,
                             latexFields,
                           ),
+                      for (final bar in barSeries)
+                        if (bar.values.any((value) => value.isFinite)) bar.name,
                     ];
                     final legendReserved = _legendReservedRight(
                       graphProps,
@@ -500,13 +736,18 @@ class PlotCanvas extends StatelessWidget {
                       final gp = graphProps;
                       baseCanvas = LayoutBuilder(
                         builder: (context, constraints) {
-                          final size = Size(constraints.maxWidth, constraints.maxHeight);
+                          final size = Size(
+                            constraints.maxWidth,
+                            constraints.maxHeight,
+                          );
                           final margins =
                               resolvePlotView(
                                 xSeries: seriesX,
                                 ySeries: seriesY,
                                 graphProps: gp,
                                 legendReservedRight: legendReserved,
+                                barBounds: barBounds,
+                                canvasWidth: size.width,
                               )?.margins ??
                               PlotMargins.fallback;
                           return Stack(
@@ -527,10 +768,17 @@ class PlotCanvas extends StatelessWidget {
                                   transparentBackground: transparent,
                                   selectedSeriesId: selectedSeriesId,
                                   legendReservedRight: legendReserved,
+                                  barSeries: barSeries,
+                                  barBounds: barBounds,
                                 ),
                                 child: Container(),
                               ),
-                              ..._buildLatexOverlays(gp, size, latexFields, margins),
+                              ..._buildLatexOverlays(
+                                gp,
+                                size,
+                                latexFields,
+                                margins,
+                              ),
                             ],
                           );
                         },
@@ -551,6 +799,8 @@ class PlotCanvas extends StatelessWidget {
                           transparentBackground: transparent,
                           selectedSeriesId: selectedSeriesId,
                           legendReservedRight: legendReserved,
+                          barSeries: barSeries,
+                          barBounds: barBounds,
                         ),
                         child: Container(),
                       );
@@ -562,6 +812,7 @@ class PlotCanvas extends StatelessWidget {
                       graphProps: graphProps,
                       plotId: ProjectState.instance.activePlotId,
                       legendReservedRight: legendReserved,
+                      barBounds: barBounds,
                       child: RepaintBoundary(
                         key: ProjectState.instance.canvasCaptureKey,
                         child: baseCanvas,
@@ -606,8 +857,9 @@ class PlotCanvas extends StatelessWidget {
                                         decoration: BoxDecoration(
                                           color: PrimeTheme.panelBackground
                                               .withValues(alpha: 0.9),
-                                          borderRadius:
-                                              BorderRadius.circular(4),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
                                           border: Border.all(
                                             color: isolate
                                                 ? PrimeTheme.primaryAccent
@@ -643,9 +895,12 @@ class PlotCanvas extends StatelessWidget {
                                       ? 'Hide series statistics (Ctrl+H)'
                                       : 'Show series statistics (Ctrl+H)',
                                   child: InkWell(
-                                    onTap: () => ProjectState.instance
-                                        .showStatsHud
-                                        .value = !show,
+                                    onTap: () =>
+                                        ProjectState
+                                                .instance
+                                                .showStatsHud
+                                                .value =
+                                            !show,
                                     borderRadius: BorderRadius.circular(4),
                                     child: Container(
                                       width: 26,
@@ -654,8 +909,7 @@ class PlotCanvas extends StatelessWidget {
                                       decoration: BoxDecoration(
                                         color: PrimeTheme.panelBackground
                                             .withValues(alpha: 0.9),
-                                        borderRadius:
-                                            BorderRadius.circular(4),
+                                        borderRadius: BorderRadius.circular(4),
                                         border: Border.all(
                                           color: show
                                               ? PrimeTheme.primaryAccent
@@ -679,8 +933,7 @@ class PlotCanvas extends StatelessWidget {
                             ),
                           ),
                           ValueListenableBuilder<bool>(
-                            valueListenable:
-                                ProjectState.instance.showStatsHud,
+                            valueListenable: ProjectState.instance.showStatsHud,
                             builder: (context, show, _) {
                               if (!show) {
                                 return const SizedBox.shrink();
@@ -821,6 +1074,11 @@ class _MultiSeriesPlotPainter extends CustomPainter {
   /// the canvas from the same layout helper the legend drawing uses.
   final double legendReservedRight;
 
+  /// Bar series (datasets whose effective series type is Bar) and their
+  /// shared data-space layout.
+  final List<_BarSeries> barSeries;
+  final BarBounds? barBounds;
+
   _MultiSeriesPlotPainter({
     required this.xSeries,
     required this.ySeries,
@@ -835,11 +1093,14 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     this.transparentBackground = false,
     this.selectedSeriesId,
     this.legendReservedRight = 0.0,
+    this.barSeries = const [],
+    this.barBounds,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (xSeries.isEmpty || ySeries.isEmpty) return;
+    final hasBars = barBounds != null && barSeries.isNotEmpty;
+    if ((xSeries.isEmpty || ySeries.isEmpty) && !hasBars) return;
 
     // Limits resolved in transformed space (shared with viewport gestures).
     final resolved = resolvePlotView(
@@ -847,6 +1108,8 @@ class _MultiSeriesPlotPainter extends CustomPainter {
       ySeries: ySeries,
       graphProps: graphProps,
       legendReservedRight: legendReservedRight,
+      barBounds: barBounds,
+      canvasWidth: size.width,
     );
     if (resolved == null) return;
 
@@ -927,49 +1190,68 @@ class _MultiSeriesPlotPainter extends CustomPainter {
 
     void drawAxisAndGrid() {
       final labelColor = _chartLabelColor(graphProps);
-      final textStyle = TextStyle(
-        color: labelColor,
-        fontSize: tickSize,
-      );
+      final textStyle = TextStyle(color: labelColor, fontSize: tickSize);
       final bottom = size.height - marginBottom;
       final right = size.width - marginRight;
       final showMinorGrid = graphProps?.showMinorGrid ?? false;
+      final categoricalBars = barBounds?.hasCategories ?? false;
+      final verticalBars = barBounds?.orientation == BarOrientation.vertical;
+      final horizontalBars =
+          barBounds?.orientation == BarOrientation.horizontal;
+      final verticalCategory = categoricalBars && verticalBars;
+      final horizontalCategory = categoricalBars && horizontalBars;
+      final percentBars = barBounds?.mode == BarGroupMode.stacked100;
       final xTicks = <({double screen, double raw})>[];
       final yTicks = <({double screen, double raw})>[];
 
+      String valueLabel(double raw) {
+        final formatted = formatTickLabel(raw, graphProps: graphProps);
+        return percentBars ? '$formatted %' : formatted;
+      }
+
+      String axisScaleName(PlotAxisScale scale) {
+        if (scale == PlotAxisScale.log) return 'Log';
+        if (scale == PlotAxisScale.sqrt) return 'Sqrt';
+        return 'Linear';
+      }
+
       final rawMinX = inverseTransformValue(minX, xScale);
       final rawMaxX = inverseTransformValue(maxX, xScale);
-      for (final rawX in computeNiceTicks(
-        rawMinX,
-        rawMaxX,
-        targetIntervals: axisIntervalCount(graphProps?.xDivisions),
-        scale: graphProps?.xScale ?? 'Linear',
-      )) {
-        final t = transformValue(rawX, xScale);
-        if (t == null) continue;
-        xTicks.add((
-          screen: marginLeft + ((t - minX) / (maxX - minX)) * plotWidth,
-          raw: rawX,
-        ));
+      if (!verticalCategory) {
+        for (final rawX in computeNiceTicks(
+          rawMinX,
+          rawMaxX,
+          targetIntervals: axisIntervalCount(graphProps?.xDivisions),
+          scale: axisScaleName(xScale),
+        )) {
+          final t = transformValue(rawX, xScale);
+          if (t == null) continue;
+          xTicks.add((
+            screen: marginLeft + ((t - minX) / (maxX - minX)) * plotWidth,
+            raw: rawX,
+          ));
+        }
       }
 
       final rawMinY = inverseTransformValue(minY, yScale);
       final rawMaxY = inverseTransformValue(maxY, yScale);
-      for (final rawY in computeNiceTicks(
-        rawMinY,
-        rawMaxY,
-        targetIntervals: axisIntervalCount(graphProps?.yDivisions),
-        scale: graphProps?.yScale ?? 'Linear',
-      )) {
-        final t = transformValue(rawY, yScale);
-        if (t == null) continue;
-        yTicks.add((
-          screen:
-              marginTop +
-              plotHeight -
-              ((t - minY) / (maxY - minY)) * plotHeight,
-          raw: rawY,
-        ));
+      if (!horizontalCategory) {
+        for (final rawY in computeNiceTicks(
+          rawMinY,
+          rawMaxY,
+          targetIntervals: axisIntervalCount(graphProps?.yDivisions),
+          scale: axisScaleName(yScale),
+        )) {
+          final t = transformValue(rawY, yScale);
+          if (t == null) continue;
+          yTicks.add((
+            screen:
+                marginTop +
+                plotHeight -
+                ((t - minY) / (maxY - minY)) * plotHeight,
+            raw: rawY,
+          ));
+        }
       }
 
       for (final tick in xTicks) {
@@ -990,7 +1272,9 @@ class _MultiSeriesPlotPainter extends CustomPainter {
           );
           final label = TextPainter(
             text: TextSpan(
-              text: formatTickLabel(tick.raw, graphProps: graphProps),
+              text: horizontalBars
+                  ? valueLabel(tick.raw)
+                  : formatTickLabel(tick.raw, graphProps: graphProps),
               style: textStyle,
             ),
             textDirection: TextDirection.ltr,
@@ -1000,6 +1284,40 @@ class _MultiSeriesPlotPainter extends CustomPainter {
             canvas,
             Offset(screenX - label.width / 2, bottom + kAxisLabelGap),
           );
+        }
+      }
+
+      // Categorical X axis (Vertical bars): one tick per table row.
+      final categoryBounds = barBounds;
+      if (verticalCategory && categoryBounds != null) {
+        for (var i = 0; i < categoryBounds.labels.length; i++) {
+          final screenX = screenXForRaw(categoryBounds.centers[i]);
+          if (screenX == null || screenX < marginLeft || screenX > right) {
+            continue;
+          }
+          if (!showXAxis) continue;
+          canvas.drawLine(
+            Offset(screenX, bottom),
+            Offset(screenX, bottom + 5),
+            paintAxis,
+          );
+          final label = TextPainter(
+            text: TextSpan(text: categoryBounds.labels[i], style: textStyle),
+            textDirection: TextDirection.ltr,
+          );
+          label.layout();
+          if (margins.rotateCategoryLabels) {
+            canvas.save();
+            canvas.translate(screenX + 2, bottom + kAxisLabelGap);
+            canvas.rotate(-35 * math.pi / 180);
+            label.paint(canvas, Offset(-label.width, 0));
+            canvas.restore();
+          } else {
+            label.paint(
+              canvas,
+              Offset(screenX - label.width / 2, bottom + kAxisLabelGap),
+            );
+          }
         }
       }
 
@@ -1064,9 +1382,39 @@ class _MultiSeriesPlotPainter extends CustomPainter {
           );
           final label = TextPainter(
             text: TextSpan(
-              text: formatTickLabel(tick.raw, graphProps: graphProps),
+              text: verticalBars
+                  ? valueLabel(tick.raw)
+                  : formatTickLabel(tick.raw, graphProps: graphProps),
               style: textStyle,
             ),
+            textDirection: TextDirection.ltr,
+          );
+          label.layout();
+          label.paint(
+            canvas,
+            Offset(
+              marginLeft - label.width - kAxisLabelGap,
+              screenY - label.height / 2,
+            ),
+          );
+        }
+      }
+
+      // Categorical Y axis (Horizontal bars): row 0 sits at the top.
+      if (horizontalCategory && categoryBounds != null) {
+        for (var i = 0; i < categoryBounds.labels.length; i++) {
+          final screenY = screenYForRaw(categoryBounds.centers[i]);
+          if (screenY == null || screenY < marginTop || screenY > bottom) {
+            continue;
+          }
+          if (!showYAxis) continue;
+          canvas.drawLine(
+            Offset(marginLeft - 5, screenY),
+            Offset(marginLeft, screenY),
+            paintAxis,
+          );
+          final label = TextPainter(
+            text: TextSpan(text: categoryBounds.labels[i], style: textStyle),
             textDirection: TextDirection.ltr,
           );
           label.layout();
@@ -1202,7 +1550,46 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     );
 
     // Paint back-to-front: the last Graph child is drawn first, so the
-    // first child ends up on top.
+    // first child ends up on top. Area fills sit behind bars, which sit
+    // behind line strokes, error bars and markers.
+    final plotBottom = marginTop + plotHeight;
+    final fillBaseline = yScale == PlotAxisScale.log
+        ? plotBottom
+        : (screenYForRaw(0.0) ?? plotBottom).clamp(marginTop, plotBottom);
+
+    // 1) Area fills (Table curves and bridged Functions).
+    for (var s = xSeries.length - 1; s >= 0; s--) {
+      if (s >= tableProps.length) continue;
+      final props = tableProps[s];
+      if (!props.fillArea) continue;
+      final xs = xSeries[s];
+      final ys = ySeries[s];
+      if (xs.isEmpty || ys.isEmpty) continue;
+      final seriesId = s < tableIds.length ? tableIds[s] : null;
+      final dimmed = selectedSeriesId != null && seriesId != selectedSeriesId;
+      _drawAreaFill(
+        canvas,
+        xs,
+        ys,
+        props,
+        mapToScreen,
+        baselineY: fillBaseline,
+        dimmed: dimmed,
+      );
+    }
+
+    // 2) Bars (tree order inside the layer).
+    if (barBounds != null) {
+      _drawBars(
+        canvas,
+        screenXForRaw: screenXForRaw,
+        screenYForRaw: screenYForRaw,
+        valueScale: yScale,
+        plotRect: Rect.fromLTWH(marginLeft, marginTop, plotWidth, plotHeight),
+      );
+    }
+
+    // 3) Line strokes, error bars and markers, back-to-front.
     for (var s = xSeries.length - 1; s >= 0; s--) {
       final xs = xSeries[s];
       final ys = ySeries[s];
@@ -1212,8 +1599,7 @@ class _MultiSeriesPlotPainter extends CustomPainter {
       // Selection highlight: with a Table or Function selected, its curve
       // draws prominently; the previewed siblings recede to 45% alpha.
       final seriesId = s < tableIds.length ? tableIds[s] : null;
-      final isActive = selectedSeriesId != null && seriesId == selectedSeriesId;
-      final dimmed = selectedSeriesId != null && !isActive;
+      final dimmed = selectedSeriesId != null && seriesId != selectedSeriesId;
       final lineColor = props != null
           ? _parseColor(props.lineColor, const Color(0xFF1F77B4))
           : const Color(0xFF1F77B4);
@@ -1226,25 +1612,11 @@ class _MultiSeriesPlotPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..isAntiAlias = true;
-      final glowPaint = isActive
-          ? (Paint()
-              ..color = lineColor.withValues(alpha: 0.3)
-              ..strokeWidth = (props?.lineThickness ?? 2.5) + 4.0
-              ..style = PaintingStyle.stroke
-              ..strokeCap = StrokeCap.round
-              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0)
-              ..isAntiAlias = true)
-          : null;
 
       final len = math.min(xs.length, ys.length);
       if (props?.lineVisible ?? true) {
         final lineStyle = props?.lineStyle ?? 'Full';
         void drawSegment(List<Offset> segment) {
-          // Glow first so the configured line keeps its exact color and
-          // thickness; the blur only spreads outside it.
-          if (glowPaint != null) {
-            _drawStyledPath(canvas, segment, glowPaint, 'Full');
-          }
           _drawStyledPath(canvas, segment, linePaint, lineStyle);
         }
 
@@ -1274,15 +1646,11 @@ class _MultiSeriesPlotPainter extends CustomPainter {
 
       if (props?.markerVisible ?? false) {
         final markerPaint = Paint()
-          ..color = dimmed
-              ? markerColor.withValues(alpha: 0.45)
-              : markerColor
+          ..color = dimmed ? markerColor.withValues(alpha: 0.45) : markerColor
           ..style = PaintingStyle.fill
           ..isAntiAlias = true;
         final markerStroke = Paint()
-          ..color = dimmed
-              ? markerColor.withValues(alpha: 0.45)
-              : markerColor
+          ..color = dimmed ? markerColor.withValues(alpha: 0.45) : markerColor
           ..strokeWidth = 2
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round
@@ -1311,6 +1679,302 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     _drawLegend(canvas, size, margins);
   }
 
+  /// Fills each contiguous finite curve segment down to [baselineY],
+  /// preserving NaN gaps instead of bridging them.
+  void _drawAreaFill(
+    Canvas canvas,
+    List<double> xs,
+    List<double> ys,
+    TableProperties props,
+    Offset? Function(double x, double y) mapToScreen, {
+    required double baselineY,
+    required bool dimmed,
+  }) {
+    final lineColor = _parseColor(props.lineColor, const Color(0xFF1F77B4));
+    final fillColor = props.fillColor != null
+        ? _parseColor(props.fillColor!, lineColor)
+        : lineColor;
+    final opacity =
+        (props.fillOpacity.clamp(0.05, 1.0)) * (dimmed ? 0.45 : 1.0);
+    final paint = Paint()
+      ..color = fillColor.withValues(alpha: opacity)
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+
+    final len = math.min(xs.length, ys.length);
+    var segment = <Offset>[];
+    void flush() {
+      if (segment.isEmpty) return;
+      final path = Path()..moveTo(segment.first.dx, baselineY);
+      for (final point in segment) {
+        path.lineTo(point.dx, point.dy);
+      }
+      path.lineTo(segment.last.dx, baselineY);
+      path.close();
+      canvas.drawPath(path, paint);
+      segment = <Offset>[];
+    }
+
+    for (var i = 0; i < len; i++) {
+      final point = mapToScreen(xs[i], ys[i]);
+      if (point == null) {
+        flush();
+      } else {
+        segment.add(point);
+      }
+    }
+    flush();
+  }
+
+  /// Paints Grouped / Stacked / Stacked100 bars for both orientations.
+  void _drawBars(
+    Canvas canvas, {
+    required double? Function(double raw) screenXForRaw,
+    required double? Function(double raw) screenYForRaw,
+    required PlotAxisScale valueScale,
+    required Rect plotRect,
+  }) {
+    final bounds = barBounds;
+    if (bounds == null || barSeries.isEmpty) return;
+
+    final vertical = bounds.orientation == BarOrientation.vertical;
+    final mode = bounds.mode;
+    final rowCount = bounds.centers.length;
+    final seriesCount = barSeries.length;
+    final logValue = valueScale == PlotAxisScale.log;
+    final labelColor = _chartLabelColor(graphProps);
+    final valueFontSize = (axisTickSize(graphProps) * 0.85).clamp(8.0, 18.0);
+    final percent = mode == BarGroupMode.stacked100;
+
+    // Segment extents in forward series order, so stacking and 100%
+    // normalization are independent of the back-to-front paint order.
+    final segments = List.generate(
+      seriesCount,
+      (_) => List<_BarSegment?>.filled(rowCount, null),
+    );
+
+    if (mode == BarGroupMode.grouped) {
+      // Log bars start at the axis floor: raw zero is unmappable, so the
+      // segment start stays 0 and the painter falls back to the plot edge.
+      const start = 0.0;
+      for (var s = 0; s < seriesCount; s++) {
+        final values = barSeries[s].values;
+        for (var i = 0; i < rowCount; i++) {
+          final value = i < values.length ? values[i] : double.nan;
+          if (!value.isFinite) continue;
+          if (logValue && value <= 0) continue;
+          segments[s][i] = _BarSegment(start, value, value);
+        }
+      }
+    } else if (mode == BarGroupMode.stacked) {
+      // Log stacking also starts at zero; the painter clamps the first
+      // segment to the axis floor.
+      final positive = List<double>.filled(rowCount, 0.0);
+      final negative = List<double>.filled(rowCount, 0.0);
+      for (var s = 0; s < seriesCount; s++) {
+        final values = barSeries[s].values;
+        for (var i = 0; i < rowCount; i++) {
+          final value = i < values.length ? values[i] : double.nan;
+          if (!value.isFinite) continue;
+          if (value >= 0) {
+            if (logValue && value <= 0) continue;
+            final start = positive[i];
+            positive[i] = start + value;
+            segments[s][i] = _BarSegment(start, positive[i], value);
+          } else {
+            if (logValue) continue;
+            final start = negative[i];
+            negative[i] = start + value;
+            segments[s][i] = _BarSegment(start, negative[i], value);
+          }
+        }
+      }
+    } else {
+      final totals = List<double>.filled(rowCount, 0.0);
+      for (final series in barSeries) {
+        for (var i = 0; i < rowCount; i++) {
+          final value = i < series.values.length
+              ? series.values[i]
+              : double.nan;
+          if (value.isFinite && value > 0) totals[i] += value;
+        }
+      }
+      final cumulative = List<double>.filled(rowCount, 0.0);
+      for (var s = 0; s < seriesCount; s++) {
+        final values = barSeries[s].values;
+        for (var i = 0; i < rowCount; i++) {
+          final value = i < values.length ? values[i] : double.nan;
+          if (!value.isFinite || value <= 0) continue;
+          final total = totals[i];
+          if (total <= 0) continue;
+          final percentValue = 100.0 * value / total;
+          final start = cumulative[i];
+          cumulative[i] = start + percentValue;
+          segments[s][i] = _BarSegment(start, cumulative[i], percentValue);
+        }
+      }
+    }
+
+    for (var s = seriesCount - 1; s >= 0; s--) {
+      final series = barSeries[s];
+      final dimmed =
+          selectedSeriesId != null && series.tableId != selectedSeriesId;
+      final color = _parseColor(series.colorHex, const Color(0xFF1F77B4));
+      final fillPaint = Paint()
+        ..color = dimmed ? color.withValues(alpha: 0.45) : color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true;
+      final borderColor = series.borderColorHex != null
+          ? _parseColor(series.borderColorHex!, labelColor)
+          : labelColor.withValues(alpha: 0.8);
+      final borderPaint = Paint()
+        ..color = dimmed ? borderColor.withValues(alpha: 0.45) : borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = series.borderWidth
+        ..isAntiAlias = true;
+
+      for (var i = 0; i < rowCount; i++) {
+        final segment = segments[s][i];
+        if (segment == null) continue;
+        final center = bounds.centers[i];
+        if (!center.isFinite) continue;
+
+        var barCenter = center;
+        var barSpan = bounds.slotWidth;
+        if (mode == BarGroupMode.grouped && seriesCount > 1) {
+          final each = bounds.slotWidth / seriesCount;
+          barCenter = center - bounds.slotWidth / 2 + each * (s + 0.5);
+          barSpan = each;
+        }
+        final half = barSpan / 2;
+
+        final Rect rect;
+        if (vertical) {
+          final x1 = screenXForRaw(barCenter - half);
+          final x2 = screenXForRaw(barCenter + half);
+          var y1 = screenYForRaw(segment.start);
+          final y2 = screenYForRaw(segment.end);
+          if (x1 == null || x2 == null || y2 == null) continue;
+          // Log bars start at the axis floor; raw zero is unmappable.
+          if (y1 == null) y1 = plotRect.bottom;
+          rect = Rect.fromLTRB(
+            math.min(x1, x2),
+            math.min(y1, y2),
+            math.max(x1, x2),
+            math.max(y1, y2),
+          );
+        } else {
+          final y1 = screenYForRaw(barCenter - half);
+          final y2 = screenYForRaw(barCenter + half);
+          var x1 = screenXForRaw(segment.start);
+          final x2 = screenXForRaw(segment.end);
+          if (y1 == null || y2 == null || x2 == null) continue;
+          if (x1 == null) x1 = plotRect.left;
+          rect = Rect.fromLTRB(
+            math.min(x1, x2),
+            math.min(y1, y2),
+            math.max(x1, x2),
+            math.max(y1, y2),
+          );
+        }
+
+        canvas.drawRect(rect, fillPaint);
+        if (series.borderWidth > 0) {
+          canvas.drawRect(rect, borderPaint);
+        }
+
+        if (series.showValues) {
+          final label = TextPainter(
+            text: TextSpan(
+              text: percent
+                  ? '${formatTickLabel(segment.labelValue, graphProps: graphProps)}%'
+                  : formatTickLabel(segment.labelValue, graphProps: graphProps),
+              style: TextStyle(
+                color: dimmed ? labelColor.withValues(alpha: 0.45) : labelColor,
+                fontSize: valueFontSize,
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          if (vertical) {
+            final above = segment.end >= segment.start;
+            final labelY = above
+                ? rect.top - label.height - 3
+                : rect.bottom + 3;
+            label.paint(
+              canvas,
+              Offset(rect.center.dx - label.width / 2, labelY),
+            );
+          } else {
+            final positive = segment.end >= segment.start;
+            final labelX = positive
+                ? rect.right + 4
+                : rect.left - label.width - 4;
+            label.paint(
+              canvas,
+              Offset(labelX, rect.center.dy - label.height / 2),
+            );
+          }
+        }
+
+        if (mode == BarGroupMode.grouped &&
+            series.showErrors &&
+            series.errors.isNotEmpty) {
+          final error = i < series.errors.length ? series.errors[i] : 0.0;
+          if (error.isFinite && error > 0) {
+            final errorColor = series.errorColorHex != null
+                ? _parseColor(series.errorColorHex!, color)
+                : color;
+            final errorPaint = Paint()
+              ..color = dimmed
+                  ? errorColor.withValues(alpha: 0.45)
+                  : errorColor
+              ..strokeWidth = 1.5
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..isAntiAlias = true;
+            const cap = 3.0;
+            if (vertical) {
+              final high = screenYForRaw(segment.end + error);
+              final low = screenYForRaw(segment.end - error);
+              if (high != null && low != null) {
+                final x = rect.center.dx;
+                canvas.drawLine(Offset(x, high), Offset(x, low), errorPaint);
+                canvas.drawLine(
+                  Offset(x - cap, high),
+                  Offset(x + cap, high),
+                  errorPaint,
+                );
+                canvas.drawLine(
+                  Offset(x - cap, low),
+                  Offset(x + cap, low),
+                  errorPaint,
+                );
+              }
+            } else {
+              final left = screenXForRaw(segment.end - error);
+              final right = screenXForRaw(segment.end + error);
+              if (left != null && right != null) {
+                final y = rect.center.dy;
+                canvas.drawLine(Offset(left, y), Offset(right, y), errorPaint);
+                canvas.drawLine(
+                  Offset(left, y - cap),
+                  Offset(left, y + cap),
+                  errorPaint,
+                );
+                canvas.drawLine(
+                  Offset(right, y - cap),
+                  Offset(right, y + cap),
+                  errorPaint,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   /// Capped X/Y error bars, drawn above the curve and below markers.
   void _drawErrorBars(
     Canvas canvas,
@@ -1329,7 +1993,9 @@ class _MultiSeriesPlotPainter extends CustomPainter {
         ? _parseColor(props.lineColor, const Color(0xFF1F77B4))
         : const Color(0xFF1F77B4);
     final override = props?.errorBarColor;
-    final color = override != null ? _parseColor(override, lineColor) : lineColor;
+    final color = override != null
+        ? _parseColor(override, lineColor)
+        : lineColor;
     final paint = Paint()
       ..color = dimmed ? color.withValues(alpha: 0.45) : color
       ..strokeWidth = 1.5
@@ -1507,19 +2173,41 @@ class _MultiSeriesPlotPainter extends CustomPainter {
       final props = tableProps[i];
       entries.add(
         _LegendEntry(
-          name: _legendSeriesName(
-            i,
-            props,
-            tableNames,
-            tableIds,
-            latexFields,
-          ),
+          name: _legendSeriesName(i, props, tableNames, tableIds, latexFields),
           lineColor: _parseColor(props.lineColor, const Color(0xFF1F77B4)),
           markerColor: _parseColor(props.markerColor, Colors.black),
           lineStyle: props.lineStyle,
           markerType: props.markerType,
           showLine: props.lineVisible,
           showMarker: props.markerVisible,
+          isArea: props.fillArea,
+          areaColor: props.fillColor != null
+              ? _parseColor(
+                  props.fillColor!,
+                  _parseColor(props.lineColor, const Color(0xFF1F77B4)),
+                )
+              : _parseColor(props.lineColor, const Color(0xFF1F77B4)),
+          areaOpacity: props.fillOpacity,
+        ),
+      );
+    }
+    for (final bar in barSeries) {
+      if (!bar.values.any((value) => value.isFinite)) continue;
+      final color = _parseColor(bar.colorHex, const Color(0xFF1F77B4));
+      entries.add(
+        _LegendEntry(
+          name: bar.name,
+          lineColor: color,
+          markerColor: color,
+          lineStyle: 'Full',
+          markerType: 'None',
+          showLine: false,
+          showMarker: false,
+          isBar: true,
+          barBorderColor: bar.borderColorHex != null
+              ? _parseColor(bar.borderColorHex!, color)
+              : color,
+          barBorderWidth: bar.borderWidth,
         ),
       );
     }
@@ -1610,6 +2298,55 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     for (var i = 0; i < entries.length; i++) {
       final entry = entries[i];
       final y = top + padding + rowHeight * i + rowHeight / 2;
+      final swatchHeight = math.max(6.0, fontSize * 0.62);
+      if (entry.isArea) {
+        canvas.drawRect(
+          Rect.fromLTWH(
+            left + padding,
+            y - swatchHeight / 2,
+            swatchWidth,
+            swatchHeight,
+          ),
+          Paint()
+            ..color = entry.areaColor.withValues(
+              alpha: entry.areaOpacity.clamp(0.05, 1.0),
+            )
+            ..isAntiAlias = true,
+        );
+      }
+      if (entry.isBar) {
+        final barRect = Rect.fromLTWH(
+          left + padding,
+          y - swatchHeight / 2,
+          swatchWidth,
+          swatchHeight,
+        );
+        canvas.drawRect(
+          barRect,
+          Paint()
+            ..color = entry.lineColor
+            ..isAntiAlias = true,
+        );
+        if (entry.barBorderWidth > 0) {
+          canvas.drawRect(
+            barRect,
+            Paint()
+              ..color = entry.barBorderColor
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = entry.barBorderWidth
+              ..isAntiAlias = true,
+          );
+        }
+        final barText = TextPainter(
+          text: TextSpan(text: entry.name, style: textStyle),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        barText.paint(
+          canvas,
+          Offset(left + padding * 2 + swatchWidth, y - barText.height / 2),
+        );
+        continue;
+      }
       final linePaint = Paint()
         ..color = entry.lineColor
         ..strokeWidth = math.max(1.5, fontSize * 0.18)
@@ -1699,6 +2436,39 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     for (var i = 0; i < tableIds.length; i++) {
       if (tableIds[i] != oldDelegate.tableIds[i]) return true;
     }
+    final bars = barBounds;
+    final oldBars = oldDelegate.barBounds;
+    if ((bars == null) != (oldBars == null)) return true;
+    if (bars != null && oldBars != null) {
+      if (bars.orientation != oldBars.orientation ||
+          bars.mode != oldBars.mode ||
+          bars.categoryMin != oldBars.categoryMin ||
+          bars.categoryMax != oldBars.categoryMax ||
+          bars.valueMin != oldBars.valueMin ||
+          bars.valueMax != oldBars.valueMax ||
+          bars.slotWidth != oldBars.slotWidth ||
+          !listEquals(bars.labels, oldBars.labels) ||
+          !listEquals(bars.centers, oldBars.centers)) {
+        return true;
+      }
+    }
+    if (barSeries.length != oldDelegate.barSeries.length) return true;
+    for (var i = 0; i < barSeries.length; i++) {
+      final bar = barSeries[i];
+      final old = oldDelegate.barSeries[i];
+      if (bar.name != old.name ||
+          bar.tableId != old.tableId ||
+          bar.colorHex != old.colorHex ||
+          bar.borderColorHex != old.borderColorHex ||
+          bar.borderWidth != old.borderWidth ||
+          bar.showValues != old.showValues ||
+          bar.showErrors != old.showErrors ||
+          bar.errorColorHex != old.errorColorHex ||
+          !listEquals(bar.values, old.values) ||
+          !listEquals(bar.errors, old.errors)) {
+        return true;
+      }
+    }
     return false;
   }
 }
@@ -1754,10 +2524,7 @@ class _StatsPanel extends StatelessWidget {
             if (entries.isEmpty)
               Text(
                 'No plottable series.',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: PrimeTheme.textSecondary,
-                ),
+                style: TextStyle(fontSize: 11, color: PrimeTheme.textSecondary),
               ),
             for (final e in entries) ...[
               Text(
@@ -1788,13 +2555,25 @@ class _StatsPanel extends StatelessWidget {
   }
 }
 
-class _LegendEntry {  final String name;
+class _LegendEntry {
+  final String name;
   final Color lineColor;
   final Color markerColor;
   final String lineStyle;
   final String markerType;
   final bool showLine;
   final bool showMarker;
+
+  /// Area-filled Table/Function: swatch gets a shaded rectangle behind the
+  /// line/marker.
+  final bool isArea;
+  final Color areaColor;
+  final double areaOpacity;
+
+  /// Bar series: swatch is a filled rectangle instead of a line/marker.
+  final bool isBar;
+  final Color barBorderColor;
+  final double barBorderWidth;
 
   const _LegendEntry({
     required this.name,
@@ -1804,5 +2583,11 @@ class _LegendEntry {  final String name;
     required this.markerType,
     required this.showLine,
     required this.showMarker,
+    this.isArea = false,
+    this.areaColor = const Color(0xFF1F77B4),
+    this.areaOpacity = 0.25,
+    this.isBar = false,
+    this.barBorderColor = const Color(0xFF000000),
+    this.barBorderWidth = 0.0,
   });
 }
