@@ -12,12 +12,27 @@ import '../../core/state.dart';
 import '../../core/theme.dart';
 import '../../src/rust/api/data.dart';
 import '../../src/rust/api/functions.dart';
+import '../../src/rust/api/palettes.dart';
 import '../../src/rust/api/project.dart';
 import '../../src/rust/api/properties.dart';
 import '../../src/rust/api/transforms.dart';
 import 'plot_geometry.dart';
 import 'plot_viewport.dart';
 import 'series_order.dart';
+
+/// Palette used when `piePalette` is empty or unknown (matches Rust Tab10).
+const List<String> _fallbackPiePalette = [
+  '#1F77B4',
+  '#FF7F0E',
+  '#2CA02C',
+  '#D62728',
+  '#9467BD',
+  '#8C564B',
+  '#E377C2',
+  '#7F7F7F',
+  '#BCBD22',
+  '#17BECF',
+];
 
 Color _parseColor(String value, Color fallback) {
   final trimmed = value.trim();
@@ -278,6 +293,7 @@ class PlotCanvas extends StatelessWidget {
         ProjectState.instance.selectedProjectNodeId,
         ProjectState.instance.decimalSeparator,
         ProjectState.instance.useThousands,
+        ProjectState.instance.hoveredPieSlice,
       ]),
       builder: (context, _) {
         final transparent = ProjectState.instance.exportTransparent.value;
@@ -356,6 +372,20 @@ class PlotCanvas extends StatelessWidget {
             return ValueListenableBuilder<GraphProperties?>(
               valueListenable: ProjectState.instance.activeGraphProps,
               builder: (context, graphProps, child) {
+                final chartKind = (graphProps?.chartType ?? 'XY')
+                    .trim()
+                    .toLowerCase();
+                if (chartKind == 'pie') {
+                  return _buildPieChart(
+                    graphProps: graphProps,
+                    tables: toPlotScoped,
+                    seriesRefs: seriesRefs,
+                    selectedDatasetId: selectDataset ? selectedId : null,
+                    transparent: transparent,
+                    exporting: exporting,
+                    formatKey: formatKey,
+                  );
+                }
                 return ValueListenableBuilder<TableProperties?>(
                   valueListenable: ProjectState.instance.activeTableProps,
                   builder: (context, _, child) {
@@ -958,6 +988,193 @@ class PlotCanvas extends StatelessWidget {
         );
       },
     );
+  }
+
+  /// Pie/Donut branch: one target dataset, positive finite rows only.
+  /// Honors a selected child Dataset, otherwise the first Dataset in graph
+  /// tree order (Functions are ignored).
+  Widget _buildPieChart({
+    required GraphProperties? graphProps,
+    required List<DTODataTable> tables,
+    required List<GraphSeriesRef> seriesRefs,
+    required String? selectedDatasetId,
+    required bool transparent,
+    required bool exporting,
+    required String formatKey,
+  }) {
+    final byId = {for (final table in tables) table.id: table};
+    DTODataTable? pieTable;
+    if (selectedDatasetId != null) {
+      for (final ref in seriesRefs) {
+        if (ref.kind != GraphSeriesKind.table) continue;
+        if (ref.id == selectedDatasetId) {
+          pieTable = byId[ref.id];
+          break;
+        }
+      }
+    }
+    if (pieTable == null) {
+      for (final ref in seriesRefs) {
+        if (ref.kind != GraphSeriesKind.table) continue;
+        final candidate = byId[ref.id];
+        if (candidate != null && candidate.columns.isNotEmpty) {
+          pieTable = candidate;
+          break;
+        }
+      }
+    }
+    if (pieTable == null) {
+      return _piePlaceholder(
+        'No positive values to plot.',
+        graphProps,
+        transparent,
+      );
+    }
+
+    final slices = _pieSlices(pieTable, graphProps);
+    if (slices.isEmpty) {
+      return _piePlaceholder(
+        'No positive values to plot.',
+        graphProps,
+        transparent,
+      );
+    }
+
+    final legendNames = [for (final slice in slices) slice.label];
+    final legendReserved = _legendReservedRight(
+      graphProps,
+      legendNames,
+      _legendFontSize(graphProps),
+    );
+
+    Widget canvas = PlotViewport(
+      xSeries: const [],
+      ySeries: const [],
+      graphProps: graphProps,
+      plotId: ProjectState.instance.activePlotId,
+      legendReservedRight: legendReserved,
+      pieSlices: slices,
+      child: RepaintBoundary(
+        key: ProjectState.instance.canvasCaptureKey,
+        child: CustomPaint(
+          painter: _PiePlotPainter(
+            slices: slices,
+            graphProps: graphProps,
+            transparentBackground: transparent,
+            formatKey: formatKey,
+            legendReservedRight: legendReserved,
+            hoveredSliceIndex: exporting
+                ? null
+                : ProjectState.instance.hoveredPieSlice.value,
+          ),
+          child: Container(),
+        ),
+      ),
+    );
+
+    if (graphProps?.aspectRatio != null) {
+      canvas = Center(
+        child: AspectRatio(
+          aspectRatio: graphProps!.aspectRatio!,
+          child: canvas,
+        ),
+      );
+    }
+    return canvas;
+  }
+
+  Widget _piePlaceholder(
+    String message,
+    GraphProperties? graphProps,
+    bool transparent,
+  ) {
+    return Container(
+      color: transparent ? Colors.transparent : _chartBackground(graphProps),
+      alignment: Alignment.center,
+      child: Text(
+        message,
+        style: TextStyle(color: _chartLabelColor(graphProps)),
+      ),
+    );
+  }
+
+  /// Resolves the target table's first Text / X / Y columns into positive
+  /// slices. Labels fall back to formatted X, then `"Slice N"`.
+  List<PieSlice> _pieSlices(DTODataTable table, GraphProperties? graphProps) {
+    if (table.columns.isEmpty) return const <PieSlice>[];
+
+    DTODataColumn? xCol;
+    DTODataColumn? yCol;
+    DTODataColumn? textCol;
+    for (final col in table.columns) {
+      if (col.role == DTOColumnRole.x && xCol == null) xCol = col;
+      if (col.role == DTOColumnRole.y && yCol == null) yCol = col;
+      if (col.role == DTOColumnRole.text && textCol == null) textCol = col;
+    }
+    if (yCol == null) {
+      final numeric = [
+        for (final col in table.columns)
+          if (col.role != DTOColumnRole.text) col,
+      ];
+      if (numeric.length > 1) {
+        yCol = numeric[1];
+      } else if (numeric.isNotEmpty) {
+        yCol = numeric.first;
+      }
+    }
+    if (yCol == null) return const <PieSlice>[];
+
+    var palette = _fallbackPiePalette;
+    try {
+      final resolved = paletteColors(
+        palette: (graphProps?.piePalette ?? 'Tab10').trim(),
+      );
+      if (resolved.isNotEmpty) palette = resolved;
+    } catch (_) {
+      // Unknown palette (e.g. deleted custom): keep the Tab10 fallback.
+    }
+
+    var overrides = const <String>[];
+    try {
+      overrides = getTableProperties(nodeId: table.id).sliceColors;
+    } catch (_) {
+      overrides = const <String>[];
+    }
+
+    var rowCount = 0;
+    for (final col in table.columns) {
+      rowCount = math.max(rowCount, col.data.length);
+    }
+    if (textCol != null) {
+      rowCount = math.max(rowCount, textCol.textData.length);
+    }
+
+    final slices = <PieSlice>[];
+    for (var row = 0; row < rowCount; row++) {
+      final value = row < yCol.data.length ? yCol.data[row] : double.nan;
+      if (!value.isFinite || value <= 0) continue;
+
+      final text = textCol != null && row < textCol.textData.length
+          ? textCol.textData[row].trim()
+          : '';
+      final String label;
+      if (text.isNotEmpty) {
+        label = text;
+      } else if (xCol != null &&
+          row < xCol.data.length &&
+          xCol.data[row].isFinite) {
+        label = formatTickLabel(xCol.data[row], graphProps: graphProps);
+      } else {
+        label = 'Slice ${row + 1}';
+      }
+
+      final override = row < overrides.length ? overrides[row].trim() : '';
+      final color = override.isNotEmpty
+          ? override
+          : palette[row % palette.length];
+      slices.add(PieSlice(label: label, value: value, colorHex: color));
+    }
+    return slices;
   }
 
   List<Widget> _buildLatexOverlays(
@@ -2471,6 +2688,454 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     }
     return false;
   }
+}
+
+/// Pie/Donut painter: annular slice paths (true transparent hole), optional
+/// separators, five label modes, category legend, and hover pop-out.
+class _PiePlotPainter extends CustomPainter {
+  final List<PieSlice> slices;
+  final GraphProperties? graphProps;
+  final bool transparentBackground;
+  final String formatKey;
+  final double legendReservedRight;
+  final int? hoveredSliceIndex;
+
+  const _PiePlotPainter({
+    required this.slices,
+    required this.graphProps,
+    required this.transparentBackground,
+    required this.formatKey,
+    required this.legendReservedRight,
+    required this.hoveredSliceIndex,
+  });
+
+  double get _total => slices.fold(
+    0.0,
+    (sum, slice) =>
+        sum + (slice.value.isFinite && slice.value > 0 ? slice.value : 0.0),
+  );
+
+  static const double _popOut = 6.0;
+
+  Offset _sliceOffset(PieChartGeometry geometry, int index) {
+    if (hoveredSliceIndex != index) return Offset.zero;
+    final mid = geometry.midAngle(index);
+    return Offset(math.cos(mid), math.sin(mid)) * _popOut;
+  }
+
+  Path _slicePath(PieChartGeometry geometry, int index) {
+    final offset = _sliceOffset(geometry, index);
+    final center = geometry.center + offset;
+    final outerRect = Rect.fromCircle(
+      center: center,
+      radius: geometry.outerRadius,
+    );
+    final innerRadius = geometry.innerRadius;
+
+    // A single 100% slice has no meaningful arc endpoints; use two ovals
+    // with even-odd fill so the donut hole stays a true hole.
+    if (slices.length == 1) {
+      final path = Path()..fillType = PathFillType.evenOdd;
+      path.addOval(outerRect);
+      if (innerRadius > 0) {
+        path.addOval(Rect.fromCircle(center: center, radius: innerRadius));
+      }
+      return path;
+    }
+
+    var start = geometry.startAngle;
+    for (var i = 0; i < index; i++) {
+      start += geometry.sweeps[i];
+    }
+    final sweep = geometry.sweeps[index];
+    final end = start + sweep;
+    Offset pointAt(double radius, double angle) =>
+        center + Offset(math.cos(angle) * radius, math.sin(angle) * radius);
+
+    final path = Path();
+    if (innerRadius > 0) {
+      final innerStart = pointAt(innerRadius, start);
+      path.moveTo(innerStart.dx, innerStart.dy);
+    } else {
+      path.moveTo(center.dx, center.dy);
+    }
+    path.arcTo(outerRect, start, sweep, false);
+    if (innerRadius > 0) {
+      final innerEnd = pointAt(innerRadius, end);
+      path.lineTo(innerEnd.dx, innerEnd.dy);
+      path.arcTo(
+        Rect.fromCircle(center: center, radius: innerRadius),
+        end,
+        -sweep,
+        false,
+      );
+    }
+    path.close();
+    return path;
+  }
+
+  Color _sliceTextColor(Color fill) {
+    final override = graphProps?.labelColor;
+    final fallback = fill.computeLuminance() > 0.5
+        ? const Color(0xFF111111)
+        : const Color(0xFFFFFFFF);
+    if (override != null) return _parseColor(override, fallback);
+    return fallback;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!transparentBackground) {
+      canvas.drawRect(
+        Offset.zero & size,
+        Paint()..color = _chartBackground(graphProps),
+      );
+    }
+    if (slices.isEmpty) return;
+
+    final geometry = PieChartGeometry.resolve(
+      size: size,
+      slices: slices,
+      graphProps: graphProps,
+      legendReservedRight: legendReservedRight,
+    );
+    if (geometry == null) return;
+
+    final showOutline = graphProps?.pieShowOutline ?? true;
+    final chartBg = _chartBackground(graphProps);
+    final outlineColor = transparentBackground
+        ? (chartBg.computeLuminance() > 0.5
+              ? const Color(0xFF1A1A1A)
+              : const Color(0xFFFFFFFF))
+        : chartBg;
+    final outlinePaint = Paint()
+      ..color = outlineColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..isAntiAlias = true;
+
+    // Paint the hovered slice last so its pop-out overlaps neighbours.
+    final order = <int>[
+      for (var i = 0; i < slices.length; i++)
+        if (i != hoveredSliceIndex) i,
+      if (hoveredSliceIndex != null &&
+          hoveredSliceIndex! >= 0 &&
+          hoveredSliceIndex! < slices.length)
+        hoveredSliceIndex!,
+    ];
+    for (final index in order) {
+      final slice = slices[index];
+      final color = _parseColor(
+        slice.colorHex,
+        _parseColor(
+          _fallbackPiePalette[index % _fallbackPiePalette.length],
+          const Color(0xFF1F77B4),
+        ),
+      );
+      final path = _slicePath(geometry, index);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..isAntiAlias = true,
+      );
+      if (showOutline) canvas.drawPath(path, outlinePaint);
+    }
+
+    _drawSliceLabels(canvas, size, geometry);
+    _drawPieLegend(canvas, size);
+  }
+
+  void _drawSliceLabels(Canvas canvas, Size size, PieChartGeometry geometry) {
+    final mode = pieLabelMode(graphProps);
+    if (mode == 'None') return;
+    if (pieUsesOutsideLabels(graphProps)) {
+      _drawOutsideSliceLabels(canvas, size, geometry);
+      return;
+    }
+
+    final total = _total;
+    final fontSize = pieLabelSize(graphProps);
+    for (var i = 0; i < slices.length; i++) {
+      final sweep = geometry.sweeps[i];
+      // Narrow slices cannot fit legible text; leave them unlabeled inside.
+      if (sweep < 0.30) continue;
+      final text = pieSliceLabelText(slices[i], total, graphProps);
+      if (text.isEmpty) continue;
+
+      final fill = _parseColor(
+        slices[i].colorHex,
+        _parseColor(
+          _fallbackPiePalette[i % _fallbackPiePalette.length],
+          const Color(0xFF1F77B4),
+        ),
+      );
+      final painter = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            color: _sliceTextColor(fill),
+            fontSize: fontSize,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.center,
+      )..layout();
+      final midRadius = (geometry.outerRadius + geometry.innerRadius) / 2;
+      final chord =
+          2 * midRadius * math.sin(math.min(sweep, math.pi) / 2) * 0.82;
+      if (painter.width > chord || painter.height > midRadius * 1.5) continue;
+
+      final mid = geometry.midAngle(i);
+      final offset =
+          _sliceOffset(geometry, i) +
+          Offset(math.cos(mid), math.sin(mid)) * midRadius;
+      final center = geometry.center + offset;
+      painter.paint(
+        canvas,
+        Offset(center.dx - painter.width / 2, center.dy - painter.height / 2),
+      );
+    }
+  }
+
+  void _drawOutsideSliceLabels(
+    Canvas canvas,
+    Size size,
+    PieChartGeometry geometry,
+  ) {
+    final total = _total;
+    final fontSize = pieLabelSize(graphProps);
+    final labelColor = _chartLabelColor(graphProps);
+    final style = TextStyle(
+      color: labelColor,
+      fontSize: fontSize,
+      fontWeight: FontWeight.w500,
+    );
+    final linePaint = Paint()
+      ..color = labelColor.withValues(alpha: 0.75)
+      ..strokeWidth = 1.0
+      ..strokeCap = StrokeCap.round
+      ..isAntiAlias = true;
+
+    final right = <_PieOutsideLabel>[];
+    final left = <_PieOutsideLabel>[];
+    for (var i = 0; i < slices.length; i++) {
+      final text = pieSliceLabelText(slices[i], total, graphProps);
+      if (text.isEmpty) continue;
+      final mid = geometry.midAngle(i);
+      final cos = math.cos(mid);
+      final sin = math.sin(mid);
+      final sideRight = cos >= 0;
+      final endX =
+          geometry.center.dx +
+          (sideRight ? 1 : -1) * (geometry.outerRadius + 28);
+      final availableWidth = sideRight
+          ? size.width - 8 - (endX + 5)
+          : (endX - 5) - 8;
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: math.max(24.0, availableWidth));
+      final item = _PieOutsideLabel(
+        painter: painter,
+        sideRight: sideRight,
+        anchor: geometry.center +
+            Offset(cos * geometry.outerRadius, sin * geometry.outerRadius),
+        desiredY: geometry.center.dy + sin * geometry.outerRadius,
+      );
+      (item.sideRight ? right : left).add(item);
+    }
+
+    void layout(List<_PieOutsideLabel> items) {
+      if (items.isEmpty) return;
+      items.sort((a, b) => a.desiredY.compareTo(b.desiredY));
+      const topLimit = 8.0;
+      final bottomLimit = size.height - 8.0;
+      var nextTop = bottomLimit;
+      for (var i = items.length - 1; i >= 0; i--) {
+        final half = items[i].painter.height / 2;
+        items[i].y = math.min(items[i].desiredY, nextTop - half);
+        nextTop = items[i].y - half - 2.0;
+      }
+      final topOverflow =
+          topLimit - (items.first.y - items.first.painter.height / 2);
+      if (topOverflow > 0) {
+        for (final item in items) {
+          item.y += topOverflow;
+        }
+      }
+    }
+
+    layout(right);
+    layout(left);
+
+    void drawSide(List<_PieOutsideLabel> items) {
+      for (final item in items) {
+        final direction = item.sideRight ? 1.0 : -1.0;
+        final elbowX =
+            geometry.center.dx + direction * (geometry.outerRadius + 18);
+        final endX =
+            geometry.center.dx + direction * (geometry.outerRadius + 28);
+        canvas.drawLine(
+          item.anchor,
+          Offset(elbowX, item.y),
+          linePaint,
+        );
+        canvas.drawLine(
+          Offset(elbowX, item.y),
+          Offset(endX, item.y),
+          linePaint,
+        );
+        final textX = item.sideRight
+            ? endX + 5
+            : endX - 5 - item.painter.width;
+        item.painter.paint(
+          canvas,
+          Offset(textX, item.y - item.painter.height / 2),
+        );
+      }
+    }
+
+    drawSide(right);
+    drawSide(left);
+  }
+
+  void _drawPieLegend(Canvas canvas, Size size) {
+    if (!(graphProps?.showLegend ?? true) || slices.isEmpty) return;
+
+    final names = [for (final slice in slices) slice.label];
+    final fontSize = _legendFontSize(graphProps);
+    final bold = graphProps?.legendBold ?? false;
+    final layout = _legendLayout(names, fontSize, bold: bold);
+    final padding = layout.padding;
+    final rowHeight = layout.rowHeight;
+    final swatchWidth = layout.swatchWidth;
+    final legendWidth = layout.boxWidth;
+    final legendHeight = layout.boxHeight;
+
+    final position = (graphProps?.legendPosition ?? 'Top Right')
+        .trim()
+        .toLowerCase();
+    final outside = position.contains('outside');
+    const inset = 12.0;
+    final double left;
+    final double top;
+    if (outside) {
+      left = size.width - padding - legendWidth;
+      top = 16.0;
+    } else {
+      left = position.contains('left')
+          ? inset
+          : size.width - legendWidth - inset;
+      top = position.contains('bottom')
+          ? size.height - legendHeight - inset
+          : 8.0;
+    }
+    final rect = Rect.fromLTWH(left, top, legendWidth, legendHeight);
+
+    final opacity = (graphProps?.legendOpacity ?? 0.9).clamp(0.0, 1.0);
+    final bgOverride = graphProps?.legendBackgroundColor;
+    final bgColor = bgOverride != null
+        ? _parseColor(bgOverride, PrimeTheme.panelBackground)
+        : PrimeTheme.panelBackground;
+    final fillAlpha = opacity * bgColor.a;
+    if (fillAlpha > 0) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+        Paint()..color = bgColor.withValues(alpha: fillAlpha),
+      );
+    }
+    if (graphProps?.legendShowBorder ?? true) {
+      final borderOverride = graphProps?.legendBorderColor;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+        Paint()
+          ..color = borderOverride != null
+              ? _parseColor(borderOverride, PrimeTheme.borderSide)
+              : PrimeTheme.borderSide
+          ..style = PaintingStyle.stroke,
+      );
+    }
+
+    final textColor = fillAlpha > 0
+        ? (bgOverride != null
+              ? (bgColor.computeLuminance() > 0.5
+                    ? const Color(0xFF000000)
+                    : const Color(0xFFFFFFFF))
+              : PrimeTheme.textPrimary)
+        : _chartLabelColor(graphProps);
+    final textStyle = TextStyle(
+      color: textColor,
+      fontSize: fontSize,
+      fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+    );
+
+    for (var i = 0; i < slices.length; i++) {
+      final y = top + padding + rowHeight * i + rowHeight / 2;
+      final color = _parseColor(
+        slices[i].colorHex,
+        _parseColor(
+          _fallbackPiePalette[i % _fallbackPiePalette.length],
+          const Color(0xFF1F77B4),
+        ),
+      );
+      canvas.drawCircle(
+        Offset(left + padding + swatchWidth / 2, y),
+        math.max(3.5, fontSize * 0.42),
+        Paint()
+          ..color = color
+          ..isAntiAlias = true,
+      );
+      final text = TextPainter(
+        text: TextSpan(text: slices[i].label, style: textStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      text.paint(
+        canvas,
+        Offset(left + padding * 2 + swatchWidth, y - text.height / 2),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PiePlotPainter oldDelegate) {
+    if (graphProps != oldDelegate.graphProps) return true;
+    if (formatKey != oldDelegate.formatKey) return true;
+    if (transparentBackground != oldDelegate.transparentBackground) {
+      return true;
+    }
+    if (legendReservedRight != oldDelegate.legendReservedRight) return true;
+    if (hoveredSliceIndex != oldDelegate.hoveredSliceIndex) return true;
+    if (slices.length != oldDelegate.slices.length) return true;
+    for (var i = 0; i < slices.length; i++) {
+      final slice = slices[i];
+      final old = oldDelegate.slices[i];
+      if (slice.label != old.label ||
+          slice.value != old.value ||
+          slice.colorHex != old.colorHex) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+class _PieOutsideLabel {
+  final TextPainter painter;
+  final bool sideRight;
+  final Offset anchor;
+  final double desiredY;
+  double y = 0.0;
+
+  _PieOutsideLabel({
+    required this.painter,
+    required this.sideRight,
+    required this.anchor,
+    required this.desiredY,
+  });
 }
 
 /// Live per-series extents (top-right overlay, toggled by σ / S).

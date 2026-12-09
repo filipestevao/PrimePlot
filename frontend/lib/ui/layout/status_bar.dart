@@ -32,6 +32,7 @@ class StatusBar extends StatelessWidget {
         st.cursorCoords,
         st.cursorCategory,
         st.cursorValue,
+        st.cursorSlice,
       ]),
       builder: (context, _) {
         final file = st.displayFileName;
@@ -45,6 +46,8 @@ class StatusBar extends StatelessWidget {
         final barText = category != null && barValue != null
             ? '$category: ${_fmt(barValue)}'
             : null;
+        final sliceText = st.cursorSlice.value;
+        final reading = sliceText ?? barText;
         final style = TextStyle(
           fontSize: 11,
           color: PrimeTheme.textSecondary,
@@ -64,9 +67,9 @@ class StatusBar extends StatelessWidget {
               const SizedBox(width: 12),
               Text('${st.nodeCount} nodes', style: style),
               const Spacer(),
-              if (barText != null) ...[
+              if (reading != null) ...[
                 Text(
-                  barText,
+                  reading,
                   style: TextStyle(
                     fontSize: 11,
                     color: PrimeTheme.primaryAccent,
@@ -75,14 +78,15 @@ class StatusBar extends StatelessWidget {
                 ),
                 const SizedBox(width: 14),
               ],
-              Text(
-                coordText,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: PrimeTheme.textSecondary,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              if (sliceText == null)
+                Text(
+                  coordText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: PrimeTheme.textSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
             ],
           ),
         );

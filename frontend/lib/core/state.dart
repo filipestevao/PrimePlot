@@ -320,6 +320,11 @@ class ProjectState {
   final ValueNotifier<String?> cursorCategory = ValueNotifier(null);
   final ValueNotifier<double?> cursorValue = ValueNotifier(null);
 
+  /// Slice readout on a Pie chart (`"Label — value (percent)"`) plus the
+  /// hovered slice index for the painter's radial pop-out. Null off-slice.
+  final ValueNotifier<String?> cursorSlice = ValueNotifier(null);
+  final ValueNotifier<int?> hoveredPieSlice = ValueNotifier(null);
+
   /// Stable key for the exportable figure (RepaintBoundary around the
   /// painted canvas, excluding crosshair/marquee overlays).
   final GlobalKey canvasCaptureKey = GlobalKey();

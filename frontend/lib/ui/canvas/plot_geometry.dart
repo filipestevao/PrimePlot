@@ -1037,6 +1037,199 @@ PlotMargins computeBarPlotMargins(
   );
 }
 
+// ---------------------------------------------------------------------------
+// Pie / donut geometry
+// ---------------------------------------------------------------------------
+
+/// One resolved Pie slice: category label, positive value, and fill hex.
+class PieSlice {
+  final String label;
+  final double value;
+  final String colorHex;
+
+  const PieSlice({
+    required this.label,
+    required this.value,
+    required this.colorHex,
+  });
+}
+
+/// Pie label text size in logical pixels (shares the tick-font control so
+/// labels scale with the rest of the chart).
+double pieLabelSize(GraphProperties? graphProps) =>
+    (graphProps?.tickFontSize ?? 15.0).clamp(8.0, 28.0);
+
+/// Normalized Pie label mode: `None`, `Percent`, `Value`, `Label`, or
+/// `Label + Percent` (default).
+String pieLabelMode(GraphProperties? graphProps) {
+  final raw = (graphProps?.pieLabelMode ?? 'Label + Percent')
+      .trim()
+      .toLowerCase()
+      .replaceAll('_', ' ')
+      .replaceAll('-', ' ');
+  if (raw == 'none' || raw == 'no labels' || raw == 'off') return 'None';
+  if (raw == 'percent' || raw == 'percentage') return 'Percent';
+  if (raw == 'value' || raw == 'values') return 'Value';
+  if (raw == 'label' || raw == 'category') return 'Label';
+  return 'Label + Percent';
+}
+
+/// True when the active label mode draws text outside the pie (with leader
+/// ticks), which reserves horizontal padding around the circle.
+bool pieUsesOutsideLabels(GraphProperties? graphProps) {
+  final mode = pieLabelMode(graphProps);
+  return mode == 'Label' || mode == 'Label + Percent';
+}
+
+/// Locale-aware percentage string used by slice labels.
+String formatPiePercent(double value, double total, {int precision = 1}) {
+  final pct = total > 0 && total.isFinite
+      ? (value / total) * 100.0
+      : 0.0;
+  return '${formatNumber(pct, precision: precision)}%';
+}
+
+/// Slice text for a label mode. Percentages and values use the active
+/// locale; `Label + Percent` composes both.
+String pieSliceLabelText(
+  PieSlice slice,
+  double total,
+  GraphProperties? graphProps,
+) {
+  final mode = pieLabelMode(graphProps);
+  final percent = formatPiePercent(slice.value, total);
+  final value = formatTickLabel(slice.value, graphProps: graphProps);
+  switch (mode) {
+    case 'None':
+      return '';
+    case 'Percent':
+      return percent;
+    case 'Value':
+      return value;
+    case 'Label':
+      return slice.label;
+    default:
+      return '${slice.label} ($percent)';
+  }
+}
+
+/// Resolved Pie/donut layout shared by the painter and polar hit-testing.
+/// [sweeps] are radians in slice order and sum to `2π`; [startAngle] is
+/// already converted from `pieStartAngle` degrees.
+class PieChartGeometry {
+  final Offset center;
+  final double outerRadius;
+  final double innerRadius;
+  final double startAngle;
+  final List<double> sweeps;
+
+  const PieChartGeometry({
+    required this.center,
+    required this.outerRadius,
+    required this.innerRadius,
+    required this.startAngle,
+    required this.sweeps,
+  });
+
+  Rect get outerRect => Rect.fromCircle(center: center, radius: outerRadius);
+
+  Rect get innerRect => Rect.fromCircle(center: center, radius: innerRadius);
+
+  double get totalSweep => sweeps.fold(0.0, (sum, sweep) => sum + sweep);
+
+  /// Mid-angle of slice [index] in canvas radians (0 = +X, clockwise Y).
+  double midAngle(int index) {
+    var before = 0.0;
+    for (var i = 0; i < index && i < sweeps.length; i++) {
+      before += sweeps[i];
+    }
+    return startAngle + before + (index < sweeps.length ? sweeps[index] : 0) / 2;
+  }
+
+  /// Hit-tests a local canvas point against the annulus and angular sweeps.
+  int? sliceAt(Offset local) {
+    final delta = local - center;
+    final radius = delta.distance;
+    if (radius < innerRadius || radius > outerRadius) return null;
+    const twoPi = 2 * math.pi;
+    var angle = math.atan2(delta.dy, delta.dx) - startAngle;
+    angle %= twoPi;
+    if (angle < 0) angle += twoPi;
+    var accumulated = 0.0;
+    for (var i = 0; i < sweeps.length; i++) {
+      accumulated += sweeps[i];
+      if (angle < accumulated || i == sweeps.length - 1) return i;
+    }
+    return null;
+  }
+
+  /// Resolves circle bounds inside [size], reserving the outside-right
+  /// legend strip and enough side padding for outside labels/leader ticks.
+  /// Returns null when there is no positive value or no usable radius.
+  static PieChartGeometry? resolve({
+    required Size size,
+    required List<PieSlice> slices,
+    GraphProperties? graphProps,
+    double legendReservedRight = 0.0,
+  }) {
+    var total = 0.0;
+    for (final slice in slices) {
+      if (slice.value.isFinite && slice.value > 0) total += slice.value;
+    }
+    if (total <= 0 || !total.isFinite) return null;
+
+    final outside = pieUsesOutsideLabels(graphProps);
+    var maxLabelWidth = 0.0;
+    if (outside) {
+      final style = TextStyle(fontSize: pieLabelSize(graphProps));
+      for (final slice in slices) {
+        final text = pieSliceLabelText(slice, total, graphProps);
+        if (text.isEmpty) continue;
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: style),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        maxLabelWidth = math.max(maxLabelWidth, painter.width);
+      }
+    }
+
+    const basePad = 16.0;
+    final labelPad = outside
+        ? math.min(maxLabelWidth + 34.0, size.width * 0.30)
+        : 0.0;
+    final left = basePad + labelPad;
+    final right = size.width - basePad - legendReservedRight - labelPad;
+    final top = basePad;
+    final bottom = size.height - basePad;
+    final usableWidth = right - left;
+    final usableHeight = bottom - top;
+    if (usableWidth <= 2 || usableHeight <= 2) return null;
+
+    final radius = math.min(usableWidth, usableHeight) / 2;
+    if (!radius.isFinite || radius <= 0) return null;
+
+    final donut = (graphProps?.pieDonutRatio ?? 0.0).clamp(0.0, 0.8);
+    final startDegrees = (graphProps?.pieStartAngle ?? -90.0).clamp(
+      -360.0,
+      360.0,
+    );
+    return PieChartGeometry(
+      center: Offset((left + right) / 2, (top + bottom) / 2),
+      outerRadius: radius,
+      innerRadius: radius * donut,
+      startAngle: startDegrees * math.pi / 180.0,
+      sweeps: [
+        for (final slice in slices)
+          ((slice.value.isFinite && slice.value > 0 ? slice.value : 0.0) /
+                  total)
+              .clamp(0.0, 1.0) *
+              2 *
+              math.pi,
+      ],
+    );
+  }
+}
+
 /// Resolved viewport limits in *transformed* space.
 class PlotView {
   final double minX;

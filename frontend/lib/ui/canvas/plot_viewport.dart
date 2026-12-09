@@ -35,6 +35,10 @@ class PlotViewport extends StatefulWidget {
   /// always linear and use the same margins as the painter.
   final BarBounds? barBounds;
 
+  /// Pie slices (empty for Cartesian charts). Polar hit-testing uses the
+  /// same shared geometry as `_PiePlotPainter`.
+  final List<PieSlice> pieSlices;
+
   const PlotViewport({
     super.key,
     required this.xSeries,
@@ -44,6 +48,7 @@ class PlotViewport extends StatefulWidget {
     required this.child,
     this.legendReservedRight = 0.0,
     this.barBounds,
+    this.pieSlices = const [],
   });
 
   @override
@@ -57,8 +62,22 @@ class _PlotViewportState extends State<PlotViewport> {
   Offset? _marqueeStart;
   Rect? _marquee;
 
+  bool get _isPie =>
+      (widget.graphProps?.chartType ?? 'XY').trim().toLowerCase() == 'pie';
+
   bool get _canNavigate =>
-      widget.plotId != null && widget.graphProps != null;
+      !_isPie && widget.plotId != null && widget.graphProps != null;
+
+  PieChartGeometry? _pieGeometry([Size? size]) {
+    final boxSize = size ?? _boxSize();
+    if (boxSize == null || widget.pieSlices.isEmpty) return null;
+    return PieChartGeometry.resolve(
+      size: boxSize,
+      slices: widget.pieSlices,
+      graphProps: widget.graphProps,
+      legendReservedRight: widget.legendReservedRight,
+    );
+  }
 
   PlotView? _resolve([Size? size]) {
     final boxSize = size ?? _boxSize();
@@ -79,17 +98,59 @@ class _PlotViewportState extends State<PlotViewport> {
     return size;
   }
 
+  /// Polar hover: highlights the slice via the painter and publishes a
+  /// name + value + percentage readout. Cartesian coordinates stay cleared.
+  void _publishPie(Offset? local) {
+    final st = ProjectState.instance;
+    st.cursorCoords.value = null;
+    st.cursorCategory.value = null;
+    st.cursorValue.value = null;
+    if (local == null) {
+      st.hoveredPieSlice.value = null;
+      st.cursorSlice.value = null;
+      return;
+    }
+    final geometry = _pieGeometry();
+    final index = geometry?.sliceAt(local);
+    if (geometry == null || index == null) {
+      st.hoveredPieSlice.value = null;
+      st.cursorSlice.value = null;
+      return;
+    }
+    final slice = widget.pieSlices[index];
+    final total = widget.pieSlices.fold(
+      0.0,
+      (sum, item) =>
+          sum + (item.value.isFinite && item.value > 0 ? item.value : 0.0),
+    );
+    final valueText = formatTickLabel(
+      slice.value,
+      graphProps: widget.graphProps,
+    );
+    st.hoveredPieSlice.value = index;
+    st.cursorSlice.value =
+        '${slice.label} — $valueText (${formatPiePercent(slice.value, total)})';
+  }
+
   /// Mirrors the crosshair data position to the status bar. Categorical bar
   /// charts additionally report the label under the cursor and the value on
   /// the value axis.
   void _publishCursor(Offset? local) {
+    if (_isPie) {
+      _publishPie(local);
+      return;
+    }
     final st = ProjectState.instance;
     if (local == null) {
       if (st.cursorCoords.value != null) st.cursorCoords.value = null;
       st.cursorCategory.value = null;
       st.cursorValue.value = null;
+      st.cursorSlice.value = null;
+      st.hoveredPieSlice.value = null;
       return;
     }
+    if (st.cursorSlice.value != null) st.cursorSlice.value = null;
+    if (st.hoveredPieSlice.value != null) st.hoveredPieSlice.value = null;
     final view = _resolve();
     final size = _boxSize();
     if (view == null || size == null) return;
@@ -218,6 +279,7 @@ class _PlotViewportState extends State<PlotViewport> {
       _marquee = null;
       _hover = event.localPosition;
     });
+    if (_isPie) _publishCursor(event.localPosition);
   }
 
   void _onCancel(PointerCancelEvent event) {
@@ -273,14 +335,39 @@ class _PlotViewportState extends State<PlotViewport> {
   }
 
   @override
+  void didUpdateWidget(covariant PlotViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final wasPie =
+        (oldWidget.graphProps?.chartType ?? 'XY').trim().toLowerCase() ==
+        'pie';
+    final plotChanged = oldWidget.plotId != widget.plotId;
+    final pieDataChanged =
+        _isPie && oldWidget.pieSlices.length != widget.pieSlices.length;
+    if (wasPie != _isPie || plotChanged || pieDataChanged) {
+      final st = ProjectState.instance;
+      st.hoveredPieSlice.value = null;
+      st.cursorSlice.value = null;
+      if (!_isPie || plotChanged) {
+        st.cursorCoords.value = null;
+        st.cursorCategory.value = null;
+        st.cursorValue.value = null;
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     // Coordinates live only in the status bar; the canvas keeps the
-    // crosshair + marquee overlay.
+    // crosshair + marquee overlay (Cartesian charts only).
+    final pie = _isPie;
     return MouseRegion(
       // Crosshair hints left-drag box zoom; grabber while right-panning.
-      cursor: _panning
-          ? SystemMouseCursors.grabbing
-          : SystemMouseCursors.precise,
+      // Pie slices use the plain pointer because navigation is disabled.
+      cursor: pie
+          ? SystemMouseCursors.basic
+          : (_panning
+                ? SystemMouseCursors.grabbing
+                : SystemMouseCursors.precise),
       onHover: (e) {
         setState(() => _hover = e.localPosition);
         _publishCursor(e.localPosition);
@@ -291,7 +378,7 @@ class _PlotViewportState extends State<PlotViewport> {
       },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onDoubleTap: _autoscale,
+        onDoubleTap: pie ? null : _autoscale,
         child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerSignal: _onScroll,
@@ -302,15 +389,16 @@ class _PlotViewportState extends State<PlotViewport> {
           child: Stack(
             children: [
               widget.child,
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: _ViewportOverlay(
-                    hover: _hover,
-                    marquee: _marquee,
-                    margins: _resolve()?.margins ?? PlotMargins.fallback,
+              if (!pie)
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: _ViewportOverlay(
+                      hover: _hover,
+                      marquee: _marquee,
+                      margins: _resolve()?.margins ?? PlotMargins.fallback,
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
