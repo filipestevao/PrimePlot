@@ -87,7 +87,8 @@ class ProjectState {
     final root = projectTree.value;
     final table = activeTable.value;
     final nodeGone = root == null || findNodeById(root, sel.tableId) == null;
-    final colGone = table == null ||
+    final colGone =
+        table == null ||
         table.id != sel.tableId ||
         sel.colIndex < 0 ||
         sel.colIndex >= table.columns.length;
@@ -651,11 +652,19 @@ class ProjectState {
 
   /// Creates a new empty graph node, auto-creating a folder when none exists.
   /// Mirrors the Project Explorer "Add Item → Add Graph" behavior and selects
-  /// the new graph. Used by the command palette.
-  void newGraph() {
+  /// the new graph. [chartType] accepts `"XY"`, `"Bar"`, or `"Pie"`; Bar/Pie
+  /// graphs also receive a starter `[Category (Text), Value (Y)]` dataset.
+  void newGraph({String chartType = 'XY'}) {
     checkpointCoalesced();
     final root = projectTree.value;
     if (root == null) return;
+
+    final type = normalizedChartType(chartType);
+    final graphName = switch (type) {
+      'Bar' => 'Bar Chart',
+      'Pie' => 'Pie Chart',
+      _ => 'Graph',
+    };
 
     ProjectNode? targetFolder;
     void findFolder(ProjectNode node) {
@@ -674,7 +683,7 @@ class ProjectState {
     if (targetFolder != null) {
       graphId = addProjectNodeAndReturnId(
         targetFolder!.id,
-        'Graph',
+        graphName,
         NodeType.plot,
       );
     } else {
@@ -683,26 +692,91 @@ class ProjectState {
         'Folder',
         NodeType.folder,
       );
-      graphId = addProjectNodeAndReturnId(
-        folderId,
-        'Graph',
-        NodeType.plot,
-      );
+      graphId = addProjectNodeAndReturnId(folderId, graphName, NodeType.plot);
     }
-    if (graphId.isNotEmpty) selectProjectNode(graphId);
+    if (graphId.isEmpty) return;
+
+    if (type != 'XY') {
+      final graphProps = getGraphProperties(nodeId: graphId);
+      setGraphProperties(
+        nodeId: graphId,
+        props: graphProps.copyWith(
+          chartType: type,
+          legendPosition: type == 'Pie'
+              ? 'Outside Right'
+              : graphProps.legendPosition,
+        ),
+      );
+
+      // Starter categorical dataset: Category (Text) + Value (Y).
+      final newTree = addEmptyTable(
+        parentId: graphId,
+        name: 'Table',
+        rowCount: BigInt.from(10),
+        colCount: BigInt.from(2),
+      );
+      projectTree.value = newTree;
+      final graphNode = findNodeById(newTree, graphId);
+      ProjectNode? tableNode;
+      if (graphNode != null) {
+        for (final child in graphNode.children) {
+          if (child.nodeType == NodeType.dataset) tableNode = child;
+        }
+      }
+      if (tableNode != null) {
+        try {
+          setColumnRole(
+            tableId: tableNode.id,
+            colIndex: BigInt.from(0),
+            role: 'Text',
+          );
+          renameColumn(
+            tableId: tableNode.id,
+            colIndex: BigInt.from(0),
+            newName: 'Category',
+          );
+          renameColumn(
+            tableId: tableNode.id,
+            colIndex: BigInt.from(1),
+            newName: 'Value',
+          );
+        } catch (_) {
+          // Keep the starter table even if a column update fails.
+        }
+      }
+    }
+
+    selectProjectNode(graphId);
   }
 
-  /// Creates a new function node in the active graph (auto-creating a graph
-  /// when the project has none) and selects it. Used by the command palette.
+  /// Canonical chart type of a graph node (`"XY"` when unknown).
+  String graphChartType(String graphId) {
+    try {
+      return normalizedChartType(getGraphProperties(nodeId: graphId).chartType);
+    } catch (_) {
+      return 'XY';
+    }
+  }
+
+  /// Creates a new function node in the active graph (auto-creating a
+  /// Cartesian graph when the project has none or the active graph is a Pie
+  /// chart) and selects it. Used by the command palette and explorer.
   void newFunction() {
     checkpointCoalesced();
     var graphId = getValidParentGraphId();
+    if (graphId != null && graphChartType(graphId) == 'Pie') {
+      graphId = null;
+    }
     if (graphId == null) {
       newGraph();
       graphId = getValidParentGraphId();
     }
     if (graphId == null) return;
-    final id = addProjectNodeAndReturnId(graphId, 'Function', NodeType.function);
+    final id = addProjectNodeAndReturnId(
+      graphId,
+      'Function',
+      NodeType.function,
+    );
     if (id.isNotEmpty) selectProjectNode(id);
   }
 
@@ -1344,7 +1418,8 @@ class ProjectState {
 
   String? normalizeColumn(String tableId, int colIndex) {
     return _applyTransform(
-      () => tr.columnNormalize(tableId: tableId, colIndex: BigInt.from(colIndex)),
+      () =>
+          tr.columnNormalize(tableId: tableId, colIndex: BigInt.from(colIndex)),
     );
   }
 
@@ -1358,7 +1433,12 @@ class ProjectState {
     );
   }
 
-  String? fillColumnLinspace(String tableId, int colIndex, double start, double end) {
+  String? fillColumnLinspace(
+    String tableId,
+    int colIndex,
+    double start,
+    double end,
+  ) {
     return _applyTransform(
       () => tr.columnFillLinspace(
         tableId: tableId,

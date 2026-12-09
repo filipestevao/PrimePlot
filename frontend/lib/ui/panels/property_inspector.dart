@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import '../../core/state.dart';
 import '../../core/properties_ext.dart';
+import '../canvas/plot_geometry.dart';
+import '../../src/rust/api/data.dart';
 import '../../src/rust/api/project.dart';
 import '../../src/rust/api/properties.dart';
 import '../../src/rust/api/palettes.dart';
@@ -36,11 +38,7 @@ class _MinMaxPair extends StatelessWidget {
         if (constraints.maxWidth < 150) {
           return Column(
             mainAxisSize: MainAxisSize.min,
-            children: [
-              minField,
-              const SizedBox(height: 4),
-              maxField,
-            ],
+            children: [minField, const SizedBox(height: 4), maxField],
           );
         }
         return Row(
@@ -299,9 +297,7 @@ class _FunctionInspector extends StatelessWidget {
                       if (val != null) {
                         ProjectState.instance.updateFunctionProperties(
                           nodeId,
-                          props.copyWith(
-                            numSamples: BigInt.from(val.round()),
-                          ),
+                          props.copyWith(numSamples: BigInt.from(val.round())),
                         );
                       }
                     },
@@ -358,8 +354,12 @@ class _FunctionInspector extends StatelessWidget {
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
                             trackHeight: 2,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 10,
+                            ),
                             activeTrackColor: PrimeTheme.primaryAccent,
                             inactiveTrackColor: PrimeTheme.borderSide,
                             thumbColor: Colors.white,
@@ -400,6 +400,30 @@ class _FunctionInspector extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+
+            // Section 5: Area Fill
+            _AreaFillSection(
+              sectionCommands: sectionCommands,
+              fillArea: props.fillArea,
+              fillOpacity: props.fillOpacity,
+              lineColor: props.lineColor,
+              fillColor: props.fillColor,
+              onFillAreaChanged: (val) =>
+                  ProjectState.instance.updateFunctionProperties(
+                    nodeId,
+                    props.copyWith(fillArea: val),
+                  ),
+              onFillOpacityChanged: (val) =>
+                  ProjectState.instance.updateFunctionProperties(
+                    nodeId,
+                    props.copyWith(fillOpacity: val),
+                  ),
+              onFillColorChanged: (val) =>
+                  ProjectState.instance.updateFunctionProperties(
+                    nodeId,
+                    props.copyWith(fillColor: () => val),
+                  ),
             ),
           ],
         );
@@ -445,575 +469,597 @@ class _GraphInspector extends StatelessWidget {
       builder: (context, props, child) {
         if (props == null) return const SizedBox.shrink();
 
+        final chartType = normalizedChartType(props.chartType);
+        final isPie = chartType == 'Pie';
+        final barLayout = chartType == 'Bar' || _graphHasBarSeries(nodeId);
+        final hasTextCategories = _graphHasTextColumns();
+
         return ListView(
           padding: const EdgeInsets.all(10.0),
           children: [
+            _buildChartSection(context, props, chartType),
+            if (isPie) _buildPieLayoutSection(context, props),
+            if (!isPie && barLayout) _buildBarLayoutSection(context, props),
+
             // Section 1: Axes & Scales
-            PropertySection(
-              title: 'Axes & Scales',
-              icon: Icons.stacked_line_chart,
-              commandNotifier: sectionCommands,
-              children: [
-                PropertyRow(
-                  label: 'X Range',
-                  child: _MinMaxPair(
-                    minField: PrimeNumberField(
-                      value: props.xMin,
-                      prefixText: 'Min: ',
-                      allowAuto: true,
-                      onChanged: (val) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(xMin: () => val),
-                          isHomeUpdate: true,
-                        );
-                      },
-                    ),
-                    maxField: PrimeNumberField(
-                      value: props.xMax,
-                      prefixText: 'Max: ',
-                      allowAuto: true,
-                      onChanged: (val) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(xMax: () => val),
-                          isHomeUpdate: true,
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'X Visible',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeSwitch(
-                      value: props.xVisible,
-                      onChanged: (val) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(xVisible: val),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'X Scale',
-                  child: PrimeSelect<String>(
-                    value: props.xScale,
-                    options: const {
-                      'Linear': 'Linear',
-                      'Log': 'Logarithmic (Log10)',
-                      'Sqrt': 'Square Root (√x)',
-                    },
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(xScale: val),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Divider(height: 1, thickness: 0.5, color: PrimeTheme.borderSide),
-                const SizedBox(height: 6),
-                PropertyRow(
-                  label: 'Y Range',
-                  child: _MinMaxPair(
-                    minField: PrimeNumberField(
-                      value: props.yMin,
-                      prefixText: 'Min: ',
-                      allowAuto: true,
-                      onChanged: (val) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(yMin: () => val),
-                          isHomeUpdate: true,
-                        );
-                      },
-                    ),
-                    maxField: PrimeNumberField(
-                      value: props.yMax,
-                      prefixText: 'Max: ',
-                      allowAuto: true,
-                      onChanged: (val) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(yMax: () => val),
-                          isHomeUpdate: true,
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Y Visible',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeSwitch(
-                      value: props.yVisible,
-                      onChanged: (val) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(yVisible: val),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Y Scale',
-                  child: PrimeSelect<String>(
-                    value: props.yScale,
-                    options: const {
-                      'Linear': 'Linear',
-                      'Log': 'Logarithmic (Log10)',
-                      'Sqrt': 'Square Root (√y)',
-                    },
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(yScale: val),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-
-            // Section 2: Labels & Titles
-            PropertySection(
-              title: 'Labels & Titles',
-              icon: Icons.subtitles,
-              commandNotifier: sectionCommands,
-              children: [
-                PropertyRow(
-                  label: 'X-Axis Label',
-                  child: _buildLatexField(
-                    'X-Axis Label',
-                    'xLabel',
-                    props.xLabel,
-                    (val) => ProjectState.instance.updateGraphProperties(
-                      nodeId,
-                      props.copyWith(xLabel: val),
-                    ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Y-Axis Label',
-                  child: _buildLatexField(
-                    'Y-Axis Label',
-                    'yLabel',
-                    props.yLabel,
-                    (val) => ProjectState.instance.updateGraphProperties(
-                      nodeId,
-                      props.copyWith(yLabel: val),
-                    ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Axis Labels Color',
-                  child: _ThemeColorRow(
-                    value: props.labelColor,
-                    label: 'Axis Labels Color',
-                    fallback: _autoLabelHexFor(props.backgroundColor),
-                    resetTooltip: 'Auto (black/white by page)',
-                    presets: const [
-                      '#0F172A',
-                      '#000000',
-                      '#64748B',
-                      '#FFFFFF',
-                    ],
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(labelColor: () => val),
-                      );
-                    },
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Title Size',
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 2,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                            activeTrackColor: PrimeTheme.primaryAccent,
-                            inactiveTrackColor: PrimeTheme.borderSide,
-                            thumbColor: Colors.white,
-                          ),
-                          child: Slider(
-                            value: props.titleFontSize.clamp(8.0, 40.0),
-                            min: 8.0,
-                            max: 40.0,
-                            onChanged: (val) {
-                              ProjectState.instance.updateGraphProperties(
-                                nodeId,
-                                props.copyWith(titleFontSize: val),
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      SizedBox(
-                        width: 58,
-                        child: PrimeNumberField(
-                          value: props.titleFontSize,
-                          step: 0.5,
-                          min: 8.0,
-                          max: 40.0,
-                          precision: 1,
+            if (!isPie)
+              if (barLayout)
+                _buildBarAxesSection(context, props, hasTextCategories)
+              else
+                PropertySection(
+                  title: 'Axes & Scales',
+                  icon: Icons.stacked_line_chart,
+                  commandNotifier: sectionCommands,
+                  children: [
+                    PropertyRow(
+                      label: 'X Range',
+                      child: _MinMaxPair(
+                        minField: PrimeNumberField(
+                          value: props.xMin,
+                          prefixText: 'Min: ',
+                          allowAuto: true,
                           onChanged: (val) {
-                            if (val != null) {
-                              ProjectState.instance.updateGraphProperties(
-                                nodeId,
-                                props.copyWith(titleFontSize: val),
-                              );
-                            }
+                            ProjectState.instance.updateGraphProperties(
+                              nodeId,
+                              props.copyWith(xMin: () => val),
+                              isHomeUpdate: true,
+                            );
+                          },
+                        ),
+                        maxField: PrimeNumberField(
+                          value: props.xMax,
+                          prefixText: 'Max: ',
+                          allowAuto: true,
+                          onChanged: (val) {
+                            ProjectState.instance.updateGraphProperties(
+                              nodeId,
+                              props.copyWith(xMax: () => val),
+                              isHomeUpdate: true,
+                            );
                           },
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Numbers Size',
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 2,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                            activeTrackColor: PrimeTheme.primaryAccent,
-                            inactiveTrackColor: PrimeTheme.borderSide,
-                            thumbColor: Colors.white,
-                          ),
-                          child: Slider(
-                            value: props.tickFontSize.clamp(6.0, 36.0),
-                            min: 6.0,
-                            max: 36.0,
-                            onChanged: (val) {
-                              ProjectState.instance.updateGraphProperties(
-                                nodeId,
-                                props.copyWith(tickFontSize: val),
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      SizedBox(
-                        width: 58,
-                        child: PrimeNumberField(
-                          value: props.tickFontSize,
-                          step: 0.5,
-                          min: 6.0,
-                          max: 36.0,
-                          precision: 1,
+                    ),
+                    PropertyRow(
+                      label: 'X Visible',
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: PrimeSwitch(
+                          value: props.xVisible,
                           onChanged: (val) {
-                            if (val != null) {
-                              ProjectState.instance.updateGraphProperties(
-                                nodeId,
-                                props.copyWith(tickFontSize: val),
-                              );
-                            }
+                            ProjectState.instance.updateGraphProperties(
+                              nodeId,
+                              props.copyWith(xVisible: val),
+                            );
                           },
                         ),
                       ),
-                    ],
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Number Format',
-                  child: PrimeSelect<String>(
-                    value: props.numberNotation,
-                    options: const {
-                      'Auto': 'Auto (Smart)',
-                      'Decimal': 'Decimal (Fixed)',
-                      'Scientific': 'Scientific (1eX)',
-                    },
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(numberNotation: val),
-                      );
-                    },
-                  ),
-                ),
-                if (props.numberNotation.toLowerCase() == 'auto')
-                  PropertyRow(
-                    label: 'Exp. Threshold',
-                    child: PrimeSelect<int>(
-                      value: props.scientificThreshold,
-                      options: const {
-                        4: '10⁴ (10,000)',
-                        5: '10⁵ (100,000)',
-                        6: '10⁶ (1M)',
-                        7: '10⁷ (10M)',
-                        8: '10⁸ (100M)',
-                      },
-                      onChanged: (val) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(scientificThreshold: val),
-                        );
-                      },
                     ),
-                  ),
-                PropertyRow(
-                  label: 'X Title Gap',
-                  child: PrimeNumberField(
-                    value: props.titlePadding,
-                    step: 1.0,
-                    min: 0.0,
-                    max: 80.0,
-                    precision: 0,
-                    onChanged: (val) {
-                      if (val != null) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(titlePadding: val),
-                        );
-                      }
-                    },
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Y Title Gap',
-                  child: PrimeNumberField(
-                    value: props.titlePaddingY,
-                    step: 1.0,
-                    min: 0.0,
-                    max: 80.0,
-                    precision: 0,
-                    onChanged: (val) {
-                      if (val != null) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(titlePaddingY: val),
-                        );
-                      }
-                    },
-                  ),
-                ),
-              ],
-            ),
-
-            // Section 3: Settings & Grid
-            PropertySection(
-              title: 'Viewport & Grid',
-              icon: Icons.grid_view,
-              commandNotifier: sectionCommands,
-              children: [
-                PropertyRow(
-                  label: 'Show Grid',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeSwitch(
-                      value: props.showGrid,
-                      onChanged: (val) {
-                        ProjectState.instance.updateGraphProperties(
-                          nodeId,
-                          props.copyWith(showGrid: val),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'X Divisions',
-                  child: PrimeNumberField(
-                    value: props.xDivisions?.toDouble(),
-                    allowAuto: true,
-                    autoLabel: 'Auto',
-                    step: 1.0,
-                    min: 1.0,
-                    max: 30.0,
-                    precision: 0,
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(
-                          xDivisions: () => val?.round(),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Y Divisions',
-                  child: PrimeNumberField(
-                    value: props.yDivisions?.toDouble(),
-                    allowAuto: true,
-                    autoLabel: 'Auto',
-                    step: 1.0,
-                    min: 1.0,
-                    max: 30.0,
-                    precision: 0,
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(
-                          yDivisions: () => val?.round(),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                PropertyRow(
-                  label: 'X Sub-divisions',
-                  child: PrimeNumberField(
-                    value: props.xSubdivisions?.toDouble(),
-                    allowAuto: true,
-                    autoLabel: 'None',
-                    step: 1.0,
-                    min: 2.0,
-                    max: 10.0,
-                    precision: 0,
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(
-                          xSubdivisions: () => val?.round(),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Y Sub-divisions',
-                  child: PrimeNumberField(
-                    value: props.ySubdivisions?.toDouble(),
-                    allowAuto: true,
-                    autoLabel: 'None',
-                    step: 1.0,
-                    min: 2.0,
-                    max: 10.0,
-                    precision: 0,
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(
-                          ySubdivisions: () => val?.round(),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                if (props.xSubdivisions != null || props.ySubdivisions != null)
-                  PropertyRow(
-                    label: 'Show Minor Grid',
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: PrimeSwitch(
-                        value: props.showMinorGrid,
+                    PropertyRow(
+                      label: 'X Scale',
+                      child: PrimeSelect<String>(
+                        value: props.xScale,
+                        options: const {
+                          'Linear': 'Linear',
+                          'Log': 'Logarithmic (Log10)',
+                          'Sqrt': 'Square Root (√x)',
+                        },
                         onChanged: (val) {
                           ProjectState.instance.updateGraphProperties(
                             nodeId,
-                            props.copyWith(showMinorGrid: val),
+                            props.copyWith(xScale: val),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Divider(
+                      height: 1,
+                      thickness: 0.5,
+                      color: PrimeTheme.borderSide,
+                    ),
+                    const SizedBox(height: 6),
+                    PropertyRow(
+                      label: 'Y Range',
+                      child: _MinMaxPair(
+                        minField: PrimeNumberField(
+                          value: props.yMin,
+                          prefixText: 'Min: ',
+                          allowAuto: true,
+                          onChanged: (val) {
+                            ProjectState.instance.updateGraphProperties(
+                              nodeId,
+                              props.copyWith(yMin: () => val),
+                              isHomeUpdate: true,
+                            );
+                          },
+                        ),
+                        maxField: PrimeNumberField(
+                          value: props.yMax,
+                          prefixText: 'Max: ',
+                          allowAuto: true,
+                          onChanged: (val) {
+                            ProjectState.instance.updateGraphProperties(
+                              nodeId,
+                              props.copyWith(yMax: () => val),
+                              isHomeUpdate: true,
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    PropertyRow(
+                      label: 'Y Visible',
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: PrimeSwitch(
+                          value: props.yVisible,
+                          onChanged: (val) {
+                            ProjectState.instance.updateGraphProperties(
+                              nodeId,
+                              props.copyWith(yVisible: val),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                    PropertyRow(
+                      label: 'Y Scale',
+                      child: PrimeSelect<String>(
+                        value: props.yScale,
+                        options: const {
+                          'Linear': 'Linear',
+                          'Log': 'Logarithmic (Log10)',
+                          'Sqrt': 'Square Root (√y)',
+                        },
+                        onChanged: (val) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(yScale: val),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+
+            if (isPie) _buildPieAppearanceSection(context, props),
+
+            // Section 2: Labels & Titles
+            if (!isPie)
+              PropertySection(
+                title: 'Labels & Titles',
+                icon: Icons.subtitles,
+                commandNotifier: sectionCommands,
+                children: [
+                  PropertyRow(
+                    label: 'X-Axis Label',
+                    child: _buildLatexField(
+                      'X-Axis Label',
+                      'xLabel',
+                      props.xLabel,
+                      (val) => ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        props.copyWith(xLabel: val),
+                      ),
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Y-Axis Label',
+                    child: _buildLatexField(
+                      'Y-Axis Label',
+                      'yLabel',
+                      props.yLabel,
+                      (val) => ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        props.copyWith(yLabel: val),
+                      ),
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Axis Labels Color',
+                    child: _ThemeColorRow(
+                      value: props.labelColor,
+                      label: 'Axis Labels Color',
+                      fallback: _autoLabelHexFor(props.backgroundColor),
+                      resetTooltip: 'Auto (black/white by page)',
+                      presets: const [
+                        '#0F172A',
+                        '#000000',
+                        '#64748B',
+                        '#FFFFFF',
+                      ],
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(labelColor: () => val),
+                        );
+                      },
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Title Size',
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 2,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 5,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 10,
+                              ),
+                              activeTrackColor: PrimeTheme.primaryAccent,
+                              inactiveTrackColor: PrimeTheme.borderSide,
+                              thumbColor: Colors.white,
+                            ),
+                            child: Slider(
+                              value: props.titleFontSize.clamp(8.0, 40.0),
+                              min: 8.0,
+                              max: 40.0,
+                              onChanged: (val) {
+                                ProjectState.instance.updateGraphProperties(
+                                  nodeId,
+                                  props.copyWith(titleFontSize: val),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        SizedBox(
+                          width: 58,
+                          child: PrimeNumberField(
+                            value: props.titleFontSize,
+                            step: 0.5,
+                            min: 8.0,
+                            max: 40.0,
+                            precision: 1,
+                            onChanged: (val) {
+                              if (val != null) {
+                                ProjectState.instance.updateGraphProperties(
+                                  nodeId,
+                                  props.copyWith(titleFontSize: val),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Numbers Size',
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 2,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 5,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 10,
+                              ),
+                              activeTrackColor: PrimeTheme.primaryAccent,
+                              inactiveTrackColor: PrimeTheme.borderSide,
+                              thumbColor: Colors.white,
+                            ),
+                            child: Slider(
+                              value: props.tickFontSize.clamp(6.0, 36.0),
+                              min: 6.0,
+                              max: 36.0,
+                              onChanged: (val) {
+                                ProjectState.instance.updateGraphProperties(
+                                  nodeId,
+                                  props.copyWith(tickFontSize: val),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        SizedBox(
+                          width: 58,
+                          child: PrimeNumberField(
+                            value: props.tickFontSize,
+                            step: 0.5,
+                            min: 6.0,
+                            max: 36.0,
+                            precision: 1,
+                            onChanged: (val) {
+                              if (val != null) {
+                                ProjectState.instance.updateGraphProperties(
+                                  nodeId,
+                                  props.copyWith(tickFontSize: val),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Number Format',
+                    child: PrimeSelect<String>(
+                      value: props.numberNotation,
+                      options: const {
+                        'Auto': 'Auto (Smart)',
+                        'Decimal': 'Decimal (Fixed)',
+                        'Scientific': 'Scientific (1eX)',
+                      },
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(numberNotation: val),
+                        );
+                      },
+                    ),
+                  ),
+                  if (props.numberNotation.toLowerCase() == 'auto')
+                    PropertyRow(
+                      label: 'Exp. Threshold',
+                      child: PrimeSelect<int>(
+                        value: props.scientificThreshold,
+                        options: const {
+                          4: '10⁴ (10,000)',
+                          5: '10⁵ (100,000)',
+                          6: '10⁶ (1M)',
+                          7: '10⁷ (10M)',
+                          8: '10⁸ (100M)',
+                        },
+                        onChanged: (val) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(scientificThreshold: val),
+                          );
+                        },
+                      ),
+                    ),
+                  PropertyRow(
+                    label: 'X Title Gap',
+                    child: PrimeNumberField(
+                      value: props.titlePadding,
+                      step: 1.0,
+                      min: 0.0,
+                      max: 80.0,
+                      precision: 0,
+                      onChanged: (val) {
+                        if (val != null) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(titlePadding: val),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Y Title Gap',
+                    child: PrimeNumberField(
+                      value: props.titlePaddingY,
+                      step: 1.0,
+                      min: 0.0,
+                      max: 80.0,
+                      precision: 0,
+                      onChanged: (val) {
+                        if (val != null) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(titlePaddingY: val),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+
+            // Section 3: Settings & Grid
+            if (!isPie)
+              PropertySection(
+                title: 'Viewport & Grid',
+                icon: Icons.grid_view,
+                commandNotifier: sectionCommands,
+                children: [
+                  PropertyRow(
+                    label: 'Show Grid',
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: PrimeSwitch(
+                        value: props.showGrid,
+                        onChanged: (val) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(showGrid: val),
                           );
                         },
                       ),
                     ),
                   ),
-                PropertyRow(
-                  label: 'Aspect Ratio',
-                  child: PrimeSelect<double?>(
-                    value: props.aspectRatio,
-                    options: {
-                      null: 'Free (Adaptive)',
-                      1.0: '1:1 (Square)',
-                      1.5: '3:2 (Standard)',
-                      1.3333: '4:3 (Classic)',
-                      1.7777: '16:9 (Widescreen)',
-                    },
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(aspectRatio: () => val),
-                      );
-                    },
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Show Border',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeSwitch(
-                      value: props.showBorder,
+                  PropertyRow(
+                    label: 'X Divisions',
+                    child: PrimeNumberField(
+                      value: props.xDivisions?.toDouble(),
+                      allowAuto: true,
+                      autoLabel: 'Auto',
+                      step: 1.0,
+                      min: 1.0,
+                      max: 30.0,
+                      precision: 0,
                       onChanged: (val) {
                         ProjectState.instance.updateGraphProperties(
                           nodeId,
-                          props.copyWith(showBorder: val),
+                          props.copyWith(xDivisions: () => val?.round()),
                         );
                       },
                     ),
                   ),
-                ),
-                PropertyRow(
-                  label: 'Chart Background',
-                  child: _ThemeColorRow(
-                    value: props.backgroundColor,
+                  PropertyRow(
+                    label: 'Y Divisions',
+                    child: PrimeNumberField(
+                      value: props.yDivisions?.toDouble(),
+                      allowAuto: true,
+                      autoLabel: 'Auto',
+                      step: 1.0,
+                      min: 1.0,
+                      max: 30.0,
+                      precision: 0,
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(yDivisions: () => val?.round()),
+                        );
+                      },
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'X Sub-divisions',
+                    child: PrimeNumberField(
+                      value: props.xSubdivisions?.toDouble(),
+                      allowAuto: true,
+                      autoLabel: 'None',
+                      step: 1.0,
+                      min: 2.0,
+                      max: 10.0,
+                      precision: 0,
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(xSubdivisions: () => val?.round()),
+                        );
+                      },
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Y Sub-divisions',
+                    child: PrimeNumberField(
+                      value: props.ySubdivisions?.toDouble(),
+                      allowAuto: true,
+                      autoLabel: 'None',
+                      step: 1.0,
+                      min: 2.0,
+                      max: 10.0,
+                      precision: 0,
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(ySubdivisions: () => val?.round()),
+                        );
+                      },
+                    ),
+                  ),
+                  if (props.xSubdivisions != null ||
+                      props.ySubdivisions != null)
+                    PropertyRow(
+                      label: 'Show Minor Grid',
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: PrimeSwitch(
+                          value: props.showMinorGrid,
+                          onChanged: (val) {
+                            ProjectState.instance.updateGraphProperties(
+                              nodeId,
+                              props.copyWith(showMinorGrid: val),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  PropertyRow(
+                    label: 'Aspect Ratio',
+                    child: PrimeSelect<double?>(
+                      value: props.aspectRatio,
+                      options: {
+                        null: 'Free (Adaptive)',
+                        1.0: '1:1 (Square)',
+                        1.5: '3:2 (Standard)',
+                        1.3333: '4:3 (Classic)',
+                        1.7777: '16:9 (Widescreen)',
+                      },
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(aspectRatio: () => val),
+                        );
+                      },
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Show Border',
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: PrimeSwitch(
+                        value: props.showBorder,
+                        onChanged: (val) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(showBorder: val),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  PropertyRow(
                     label: 'Chart Background',
-                    fallback: _defaultChartBackground,
-                    defaultValue: _defaultChartBackground,
-                    resetTooltip: 'Reset to default',
-                    presets: const [
-                      '#FFFFFF',
-                      '#F8FAFC',
-                      '#E2E8F0',
-                      '#000000',
-                    ],
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(backgroundColor: () => val),
-                      );
-                    },
+                    child: _ThemeColorRow(
+                      value: props.backgroundColor,
+                      label: 'Chart Background',
+                      fallback: _defaultChartBackground,
+                      defaultValue: _defaultChartBackground,
+                      resetTooltip: 'Reset to default',
+                      presets: const [
+                        '#FFFFFF',
+                        '#F8FAFC',
+                        '#E2E8F0',
+                        '#000000',
+                      ],
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(backgroundColor: () => val),
+                        );
+                      },
+                    ),
                   ),
-                ),
-                PropertyRow(
-                  label: 'Grid Color',
-                  child: _ThemeColorRow(
-                    value: props.gridColor,
+                  PropertyRow(
                     label: 'Grid Color',
-                    fallback: _defaultGridColor,
-                    defaultValue: _defaultGridColor,
-                    resetTooltip: 'Reset to default',
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(gridColor: () => val),
-                      );
-                    },
+                    child: _ThemeColorRow(
+                      value: props.gridColor,
+                      label: 'Grid Color',
+                      fallback: _defaultGridColor,
+                      defaultValue: _defaultGridColor,
+                      resetTooltip: 'Reset to default',
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(gridColor: () => val),
+                        );
+                      },
+                    ),
                   ),
-                ),
-                PropertyRow(
-                  label: 'Axes Color',
-                  child: _ThemeColorRow(
-                    value: props.axisColor,
+                  PropertyRow(
                     label: 'Axes Color',
-                    fallback: _defaultAxisColor,
-                    defaultValue: _defaultAxisColor,
-                    resetTooltip: 'Reset to default',
-                    onChanged: (val) {
-                      ProjectState.instance.updateGraphProperties(
-                        nodeId,
-                        props.copyWith(axisColor: () => val),
-                      );
-                    },
+                    child: _ThemeColorRow(
+                      value: props.axisColor,
+                      label: 'Axes Color',
+                      fallback: _defaultAxisColor,
+                      defaultValue: _defaultAxisColor,
+                      resetTooltip: 'Reset to default',
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(axisColor: () => val),
+                        );
+                      },
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
 
             // Section 4: Legend
             PropertySection(
@@ -1063,8 +1109,12 @@ class _GraphInspector extends StatelessWidget {
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
                             trackHeight: 2,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 10,
+                            ),
                             activeTrackColor: PrimeTheme.primaryAccent,
                             inactiveTrackColor: PrimeTheme.borderSide,
                             thumbColor: Colors.white,
@@ -1127,8 +1177,12 @@ class _GraphInspector extends StatelessWidget {
                         child: SliderTheme(
                           data: SliderTheme.of(context).copyWith(
                             trackHeight: 2,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 5,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 10,
+                            ),
                             activeTrackColor: PrimeTheme.primaryAccent,
                             inactiveTrackColor: PrimeTheme.borderSide,
                             thumbColor: Colors.white,
@@ -1214,13 +1268,760 @@ class _GraphInspector extends StatelessWidget {
               title: 'Palette',
               icon: Icons.palette,
               commandNotifier: sectionCommands,
-              children: [
-                _PaletteSection(graphId: nodeId),
-              ],
+              children: [_PaletteSection(graphId: nodeId)],
             ),
           ],
         );
       },
+    );
+  }
+
+  Widget _buildChartSection(
+    BuildContext context,
+    GraphProperties props,
+    String chartType,
+  ) {
+    return PropertySection(
+      title: 'Chart',
+      icon: Icons.insert_chart_outlined,
+      commandNotifier: sectionCommands,
+      children: [
+        PropertyRow(
+          label: 'Chart Type',
+          child: PrimeSelect<String>(
+            value: chartType,
+            options: const {
+              'XY': 'XY Plot',
+              'Bar': 'Bar Chart',
+              'Pie': 'Pie / Donut Chart',
+            },
+            onChanged: (val) => _changeChartType(context, props, val),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _changeChartType(
+    BuildContext context,
+    GraphProperties props,
+    String next,
+  ) async {
+    final current = normalizedChartType(props.chartType);
+    if (next == current) return;
+
+    if (next == 'Pie') {
+      final counts = _graphChildCounts();
+      if (counts.datasets > 1 || counts.functions > 0) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: PrimeTheme.panelBackground,
+            title: const Text('Switch to Pie Chart?'),
+            content: const Text(
+              'Pie charts plot a single dataset and ignore Functions. '
+              'The first dataset (or the selected one) supplies the slices.',
+              style: TextStyle(fontSize: 12),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Switch'),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !context.mounted) return;
+      }
+    }
+
+    ProjectState.instance.updateGraphProperties(
+      nodeId,
+      props.copyWith(chartType: next),
+    );
+  }
+
+  ({int datasets, int functions}) _graphChildCounts() {
+    final root = ProjectState.instance.projectTree.value;
+    final node = root == null
+        ? null
+        : ProjectState.instance.findNodeById(root, nodeId);
+    var datasets = 0;
+    var functions = 0;
+    for (final child in node?.children ?? const <ProjectNode>[]) {
+      if (child.nodeType == NodeType.dataset) datasets++;
+      if (child.nodeType == NodeType.function) functions++;
+    }
+    return (datasets: datasets, functions: functions);
+  }
+
+  bool _graphHasBarSeries(String graphId) {
+    final root = ProjectState.instance.projectTree.value;
+    final node = root == null
+        ? null
+        : ProjectState.instance.findNodeById(root, graphId);
+    for (final child in node?.children ?? const <ProjectNode>[]) {
+      if (child.nodeType != NodeType.dataset) continue;
+      try {
+        final tableProps = getTableProperties(nodeId: child.id);
+        if (tableProps.seriesType.trim().toLowerCase() == 'bar') {
+          return true;
+        }
+      } catch (_) {
+        // Ignore stale rows; the canvas will fall back to defaults.
+      }
+    }
+    return false;
+  }
+
+  bool _graphHasTextColumns() {
+    for (final table in ProjectState.instance.activeTables.value) {
+      for (final col in table.columns) {
+        if (col.role == DTOColumnRole.text) return true;
+      }
+    }
+    return false;
+  }
+
+  Widget _buildBarLayoutSection(BuildContext context, GraphProperties props) {
+    final orientation = normalizedBarOrientation(props.barOrientation);
+    final mode = normalizedBarMode(props.barMode);
+    final barWidth = props.barWidth.clamp(0.1, 1.0);
+    final barBorderWidth = props.barBorderWidth.clamp(0.0, 12.0);
+
+    return PropertySection(
+      title: 'Bar Layout',
+      icon: Icons.bar_chart,
+      commandNotifier: sectionCommands,
+      children: [
+        PropertyRow(
+          label: 'Orientation',
+          tooltip: 'Switching orientation resets axis ranges.',
+          child: PrimeSelect<String>(
+            value: orientation,
+            options: const {'Vertical': 'Vertical', 'Horizontal': 'Horizontal'},
+            onChanged: (val) {
+              ProjectState.instance.updateGraphProperties(
+                nodeId,
+                props.copyWith(
+                  barOrientation: val,
+                  xMin: () => null,
+                  xMax: () => null,
+                  yMin: () => null,
+                  yMax: () => null,
+                ),
+              );
+            },
+          ),
+        ),
+        PropertyRow(
+          label: 'Mode',
+          child: PrimeSelect<String>(
+            value: mode,
+            options: const {
+              'Grouped': 'Grouped',
+              'Stacked': 'Stacked',
+              'Stacked100': '100% Stacked',
+            },
+            onChanged: (val) {
+              ProjectState.instance.updateGraphProperties(
+                nodeId,
+                props.copyWith(barMode: val),
+              );
+            },
+          ),
+        ),
+        PropertyRow(
+          label: 'Bar Width',
+          child: Row(
+            children: [
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 2,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 5,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 10,
+                    ),
+                    activeTrackColor: PrimeTheme.primaryAccent,
+                    inactiveTrackColor: PrimeTheme.borderSide,
+                    thumbColor: Colors.white,
+                  ),
+                  child: Slider(
+                    value: barWidth,
+                    min: 0.1,
+                    max: 1.0,
+                    onChanged: (val) {
+                      ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        props.copyWith(barWidth: val),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 38,
+                child: Text(
+                  '${(barWidth * 100).round()}%',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: PrimeTheme.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        PropertyRow(
+          label: 'Border Width',
+          child: Row(
+            children: [
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 2,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 5,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 10,
+                    ),
+                    activeTrackColor: PrimeTheme.primaryAccent,
+                    inactiveTrackColor: PrimeTheme.borderSide,
+                    thumbColor: Colors.white,
+                  ),
+                  child: Slider(
+                    value: barBorderWidth,
+                    min: 0.0,
+                    max: 12.0,
+                    onChanged: (val) {
+                      ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        props.copyWith(barBorderWidth: val),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 58,
+                child: PrimeNumberField(
+                  value: barBorderWidth,
+                  step: 0.5,
+                  min: 0.0,
+                  max: 12.0,
+                  precision: 1,
+                  onChanged: (val) {
+                    if (val != null) {
+                      ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        props.copyWith(barBorderWidth: val),
+                      );
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        PropertyRow(
+          label: 'Show Values',
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: PrimeSwitch(
+              value: props.barShowValues,
+              onChanged: (val) {
+                ProjectState.instance.updateGraphProperties(
+                  nodeId,
+                  props.copyWith(barShowValues: val),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBarAxesSection(
+    BuildContext context,
+    GraphProperties props,
+    bool categorical,
+  ) {
+    final horizontal =
+        normalizedBarOrientation(props.barOrientation) == 'Horizontal';
+    final percent = normalizedBarMode(props.barMode) == 'Stacked100';
+    final categoryVisible = horizontal ? props.yVisible : props.xVisible;
+    final valueVisible = horizontal ? props.xVisible : props.yVisible;
+
+    Widget categoryVisibleRow() => PropertyRow(
+      label: 'Category Visible',
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: PrimeSwitch(
+          value: categoryVisible,
+          onChanged: (val) {
+            ProjectState.instance.updateGraphProperties(
+              nodeId,
+              props.copyWith(
+                xVisible: horizontal ? props.xVisible : val,
+                yVisible: horizontal ? val : props.yVisible,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+
+    Widget valueVisibleRow() => PropertyRow(
+      label: 'Value Visible',
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: PrimeSwitch(
+          value: valueVisible,
+          onChanged: (val) {
+            ProjectState.instance.updateGraphProperties(
+              nodeId,
+              props.copyWith(
+                xVisible: horizontal ? val : props.xVisible,
+                yVisible: horizontal ? props.yVisible : val,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+
+    return PropertySection(
+      title: 'Axes & Scales',
+      icon: Icons.stacked_line_chart,
+      commandNotifier: sectionCommands,
+      children: [
+        if (horizontal || categorical)
+          categoryVisibleRow()
+        else ...[
+          PropertyRow(
+            label: 'X Range',
+            child: _MinMaxPair(
+              minField: PrimeNumberField(
+                value: props.xMin,
+                prefixText: 'Min: ',
+                allowAuto: true,
+                onChanged: (val) {
+                  ProjectState.instance.updateGraphProperties(
+                    nodeId,
+                    props.copyWith(xMin: () => val),
+                    isHomeUpdate: true,
+                  );
+                },
+              ),
+              maxField: PrimeNumberField(
+                value: props.xMax,
+                prefixText: 'Max: ',
+                allowAuto: true,
+                onChanged: (val) {
+                  ProjectState.instance.updateGraphProperties(
+                    nodeId,
+                    props.copyWith(xMax: () => val),
+                    isHomeUpdate: true,
+                  );
+                },
+              ),
+            ),
+          ),
+          PropertyRow(
+            label: 'Category Visible',
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: PrimeSwitch(
+                value: props.xVisible,
+                onChanged: (val) {
+                  ProjectState.instance.updateGraphProperties(
+                    nodeId,
+                    props.copyWith(xVisible: val),
+                  );
+                },
+              ),
+            ),
+          ),
+          PropertyRow(
+            label: 'Category Scale',
+            child: PrimeSelect<String>(
+              value: props.xScale,
+              options: const {
+                'Linear': 'Linear',
+                'Log': 'Logarithmic (Log10)',
+                'Sqrt': 'Square Root (√x)',
+              },
+              onChanged: (val) {
+                ProjectState.instance.updateGraphProperties(
+                  nodeId,
+                  props.copyWith(xScale: val),
+                );
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Divider(height: 1, thickness: 0.5, color: PrimeTheme.borderSide),
+        const SizedBox(height: 6),
+        PropertyRow(
+          label: 'Value Range',
+          child: percent
+              ? Text(
+                  '0 – 100% (locked)',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: PrimeTheme.textSecondary,
+                  ),
+                )
+              : _MinMaxPair(
+                  minField: PrimeNumberField(
+                    value: horizontal ? props.xMin : props.yMin,
+                    prefixText: 'Min: ',
+                    allowAuto: true,
+                    onChanged: (val) {
+                      ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        horizontal
+                            ? props.copyWith(xMin: () => val)
+                            : props.copyWith(yMin: () => val),
+                        isHomeUpdate: true,
+                      );
+                    },
+                  ),
+                  maxField: PrimeNumberField(
+                    value: horizontal ? props.xMax : props.yMax,
+                    prefixText: 'Max: ',
+                    allowAuto: true,
+                    onChanged: (val) {
+                      ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        horizontal
+                            ? props.copyWith(xMax: () => val)
+                            : props.copyWith(yMax: () => val),
+                        isHomeUpdate: true,
+                      );
+                    },
+                  ),
+                ),
+        ),
+        valueVisibleRow(),
+        PropertyRow(
+          label: 'Value Scale',
+          child: percent
+              ? Text(
+                  'Linear (percentage)',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: PrimeTheme.textSecondary,
+                  ),
+                )
+              : PrimeSelect<String>(
+                  value: horizontal ? props.xScale : props.yScale,
+                  options: const {
+                    'Linear': 'Linear',
+                    'Log': 'Logarithmic (Log10)',
+                    'Sqrt': 'Square Root (√)',
+                  },
+                  onChanged: (val) {
+                    ProjectState.instance.updateGraphProperties(
+                      nodeId,
+                      horizontal
+                          ? props.copyWith(xScale: val)
+                          : props.copyWith(yScale: val),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPieLayoutSection(BuildContext context, GraphProperties props) {
+    final donut = props.pieDonutRatio.clamp(0.0, 0.8);
+    final labelMode = normalizedPieLabelMode(props.pieLabelMode);
+    final counts = _graphChildCounts();
+    final singleDataset = counts.datasets <= 1 && counts.functions == 0;
+
+    return PropertySection(
+      title: 'Pie & Donut Layout',
+      icon: Icons.pie_chart,
+      commandNotifier: sectionCommands,
+      children: [
+        PropertyRow(
+          label: 'Donut Cutout',
+          child: Row(
+            children: [
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 2,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 5,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 10,
+                    ),
+                    activeTrackColor: PrimeTheme.primaryAccent,
+                    inactiveTrackColor: PrimeTheme.borderSide,
+                    thumbColor: Colors.white,
+                  ),
+                  child: Slider(
+                    value: donut,
+                    min: 0.0,
+                    max: 0.8,
+                    onChanged: (val) {
+                      ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        props.copyWith(pieDonutRatio: val),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 38,
+                child: Text(
+                  '${(donut * 100).round()}%',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: PrimeTheme.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        PropertyRow(
+          label: 'Start Angle',
+          tooltip: '-90° starts the first slice at 12 o\'clock.',
+          child: PrimeNumberField(
+            value: props.pieStartAngle,
+            step: 5.0,
+            min: -360.0,
+            max: 360.0,
+            precision: 0,
+            onChanged: (val) {
+              if (val != null) {
+                ProjectState.instance.updateGraphProperties(
+                  nodeId,
+                  props.copyWith(pieStartAngle: val),
+                );
+              }
+            },
+          ),
+        ),
+        PropertyRow(
+          label: 'Slice Labels',
+          child: PrimeSelect<String>(
+            value: labelMode,
+            options: const {
+              'Label + Percent': 'Label + Percent',
+              'Label': 'Category Label',
+              'Value': 'Value',
+              'Percent': 'Percent',
+              'None': 'None',
+            },
+            onChanged: (val) {
+              ProjectState.instance.updateGraphProperties(
+                nodeId,
+                props.copyWith(pieLabelMode: val),
+              );
+            },
+          ),
+        ),
+        PropertyRow(
+          label: 'Slice Outline',
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: PrimeSwitch(
+              value: props.pieShowOutline,
+              onChanged: (val) {
+                ProjectState.instance.updateGraphProperties(
+                  nodeId,
+                  props.copyWith(pieShowOutline: val),
+                );
+              },
+            ),
+          ),
+        ),
+        if (!singleDataset)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              'Pie charts plot one dataset and ignore Functions.',
+              style: TextStyle(fontSize: 10, color: PrimeTheme.textSecondary),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildPieAppearanceSection(
+    BuildContext context,
+    GraphProperties props,
+  ) {
+    return PropertySection(
+      title: 'Labels & Appearance',
+      icon: Icons.palette_outlined,
+      commandNotifier: sectionCommands,
+      children: [
+        PropertyRow(
+          label: 'Label Color',
+          child: _ThemeColorRow(
+            value: props.labelColor,
+            label: 'Pie Label Color',
+            fallback: _autoLabelHexFor(props.backgroundColor),
+            resetTooltip: 'Auto (black/white by background)',
+            presets: const ['#0F172A', '#000000', '#64748B', '#FFFFFF'],
+            onChanged: (val) {
+              ProjectState.instance.updateGraphProperties(
+                nodeId,
+                props.copyWith(labelColor: () => val),
+              );
+            },
+          ),
+        ),
+        PropertyRow(
+          label: 'Label Size',
+          child: Row(
+            children: [
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 2,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 5,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 10,
+                    ),
+                    activeTrackColor: PrimeTheme.primaryAccent,
+                    inactiveTrackColor: PrimeTheme.borderSide,
+                    thumbColor: Colors.white,
+                  ),
+                  child: Slider(
+                    value: props.tickFontSize.clamp(6.0, 36.0),
+                    min: 6.0,
+                    max: 36.0,
+                    onChanged: (val) {
+                      ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        props.copyWith(tickFontSize: val),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 58,
+                child: PrimeNumberField(
+                  value: props.tickFontSize,
+                  step: 0.5,
+                  min: 6.0,
+                  max: 36.0,
+                  precision: 1,
+                  onChanged: (val) {
+                    if (val != null) {
+                      ProjectState.instance.updateGraphProperties(
+                        nodeId,
+                        props.copyWith(tickFontSize: val),
+                      );
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        PropertyRow(
+          label: 'Number Format',
+          child: PrimeSelect<String>(
+            value: props.numberNotation,
+            options: const {
+              'Auto': 'Auto (Smart)',
+              'Decimal': 'Decimal (Fixed)',
+              'Scientific': 'Scientific (1eX)',
+            },
+            onChanged: (val) {
+              ProjectState.instance.updateGraphProperties(
+                nodeId,
+                props.copyWith(numberNotation: val),
+              );
+            },
+          ),
+        ),
+        if (props.numberNotation.toLowerCase() == 'auto')
+          PropertyRow(
+            label: 'Exp. Threshold',
+            child: PrimeSelect<int>(
+              value: props.scientificThreshold,
+              options: const {
+                4: '10⁴ (10,000)',
+                5: '10⁵ (100,000)',
+                6: '10⁶ (1M)',
+                7: '10⁷ (10M)',
+                8: '10⁸ (100M)',
+              },
+              onChanged: (val) {
+                ProjectState.instance.updateGraphProperties(
+                  nodeId,
+                  props.copyWith(scientificThreshold: val),
+                );
+              },
+            ),
+          ),
+        PropertyRow(
+          label: 'Aspect Ratio',
+          child: PrimeSelect<double?>(
+            value: props.aspectRatio,
+            options: {
+              null: 'Free (Adaptive)',
+              1.0: '1:1 (Square)',
+              1.5: '3:2 (Standard)',
+              1.3333: '4:3 (Classic)',
+              1.7777: '16:9 (Widescreen)',
+            },
+            onChanged: (val) {
+              ProjectState.instance.updateGraphProperties(
+                nodeId,
+                props.copyWith(aspectRatio: () => val),
+              );
+            },
+          ),
+        ),
+        PropertyRow(
+          label: 'Chart Background',
+          child: _ThemeColorRow(
+            value: props.backgroundColor,
+            label: 'Chart Background',
+            fallback: _defaultChartBackground,
+            defaultValue: _defaultChartBackground,
+            resetTooltip: 'Reset to default',
+            presets: const ['#FFFFFF', '#F8FAFC', '#E2E8F0', '#000000'],
+            onChanged: (val) {
+              ProjectState.instance.updateGraphProperties(
+                nodeId,
+                props.copyWith(backgroundColor: () => val),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -1317,6 +2118,100 @@ class _ThemeColorRow extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// Shared Area Fill controls for Table curves and analytical Functions.
+class _AreaFillSection extends StatelessWidget {
+  final SectionCommandNotifier sectionCommands;
+  final bool fillArea;
+  final double fillOpacity;
+  final String lineColor;
+  final String? fillColor;
+  final ValueChanged<bool> onFillAreaChanged;
+  final ValueChanged<double> onFillOpacityChanged;
+  final ValueChanged<String?> onFillColorChanged;
+
+  const _AreaFillSection({
+    required this.sectionCommands,
+    required this.fillArea,
+    required this.fillOpacity,
+    required this.lineColor,
+    required this.fillColor,
+    required this.onFillAreaChanged,
+    required this.onFillOpacityChanged,
+    required this.onFillColorChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return PropertySection(
+      title: 'Area Fill',
+      icon: Icons.area_chart,
+      commandNotifier: sectionCommands,
+      children: [
+        PropertyRow(
+          label: 'Fill Under Curve',
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: PrimeSwitch(value: fillArea, onChanged: onFillAreaChanged),
+          ),
+        ),
+        if (fillArea)
+          PropertyRow(
+            label: 'Opacity',
+            child: Row(
+              children: [
+                Expanded(
+                  child: SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 2,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 5,
+                      ),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 10,
+                      ),
+                      activeTrackColor: PrimeTheme.primaryAccent,
+                      inactiveTrackColor: PrimeTheme.borderSide,
+                      thumbColor: Colors.white,
+                    ),
+                    child: Slider(
+                      value: fillOpacity.clamp(0.05, 1.0),
+                      min: 0.05,
+                      max: 1.0,
+                      onChanged: onFillOpacityChanged,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 38,
+                  child: Text(
+                    '${(fillOpacity * 100).round()}%',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: PrimeTheme.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (fillArea)
+          PropertyRow(
+            label: 'Fill Color',
+            child: _ThemeColorRow(
+              value: fillColor,
+              label: 'Area Fill',
+              fallback: lineColor,
+              resetTooltip: 'Match line color',
+              onChanged: onFillColorChanged,
+            ),
+          ),
       ],
     );
   }
@@ -1527,7 +2422,11 @@ class _PaletteSectionState extends State<_PaletteSection> {
             ),
             const SizedBox(width: 6),
             Expanded(
-              child: _actionButton(Icons.file_open_outlined, 'Import…', _import),
+              child: _actionButton(
+                Icons.file_open_outlined,
+                'Import…',
+                _import,
+              ),
             ),
           ],
         ),
@@ -1802,298 +2701,719 @@ class _TableInspector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<TableProperties?>(
-      valueListenable: ProjectState.instance.activeTableProps,
-      builder: (context, props, child) {
-        if (props == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<GraphProperties?>(
+      valueListenable: ProjectState.instance.activeGraphProps,
+      builder: (context, graphProps, _) {
+        return ValueListenableBuilder<TableProperties?>(
+          valueListenable: ProjectState.instance.activeTableProps,
+          builder: (context, props, child) {
+            if (props == null) return const SizedBox.shrink();
 
-        return ListView(
-          padding: const EdgeInsets.all(10.0),
-          children: [
-            // Section 1: Identification
-            PropertySection(
-              title: 'Identification',
-              icon: Icons.label,
-              commandNotifier: sectionCommands,
-              children: [
-                PropertyRow(
-                  label: 'Display Name',
-                  child: _buildLatexField(
-                    'Display Name',
-                    'legendDisplayName',
-                    props.legendDisplayName,
-                    (val) => ProjectState.instance.updateTableProperties(
-                      nodeId,
-                      props.copyWith(legendDisplayName: val),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            final chartType = normalizedChartType(graphProps?.chartType);
+            if (chartType == 'Pie') {
+              return _buildPieInspector(context, props);
+            }
+            final effectiveType = effectiveSeriesType(props, graphProps);
 
-            // Section 2: Line Style
-            PropertySection(
-              title: 'Line Style',
-              icon: Icons.timeline,
-              commandNotifier: sectionCommands,
+            return ListView(
+              padding: const EdgeInsets.all(10.0),
               children: [
-                PropertyRow(
-                  label: 'Line Visible',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeSwitch(
-                      value: props.lineVisible,
-                      onChanged: (val) {
-                        ProjectState.instance.updateTableProperties(
+                // Section 1: Identification
+                PropertySection(
+                  title: 'Identification',
+                  icon: Icons.label,
+                  commandNotifier: sectionCommands,
+                  children: [
+                    PropertyRow(
+                      label: 'Display Name',
+                      child: _buildLatexField(
+                        'Display Name',
+                        'legendDisplayName',
+                        props.legendDisplayName,
+                        (val) => ProjectState.instance.updateTableProperties(
                           nodeId,
-                          props.copyWith(lineVisible: val),
-                        );
-                      },
+                          props.copyWith(legendDisplayName: val),
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-                PropertyRow(
-                  label: 'Line Pattern',
-                  child: PrimeSelect<String>(
-                    value: props.lineStyle,
-                    options: const {
-                      'Full': 'Solid (Full)',
-                      'Dashed': 'Dashed (── ──)',
-                      'Dotted': 'Dotted (••••)',
-                      'Dash-Dot': 'Dash-Dot (── • ──)',
-                    },
-                    onChanged: (val) {
-                      ProjectState.instance.updateTableProperties(
-                        nodeId,
-                        props.copyWith(lineStyle: val),
-                      );
-                    },
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Line Color',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeColorPicker(
-                      hexColor: props.lineColor,
-                      label: 'Line Color',
-                      onChanged: (c) {
-                        ProjectState.instance.updateTableProperties(
-                          nodeId,
-                          props.copyWith(lineColor: c),
-                        );
-                      },
+
+                // Section 2: Series Type
+                PropertySection(
+                  title: 'Series Type',
+                  icon: Icons.swap_vert,
+                  commandNotifier: sectionCommands,
+                  children: [
+                    PropertyRow(
+                      label: 'Draw As',
+                      child: PrimeSelect<String>(
+                        value: _normalizedSeriesType(props),
+                        options: const {
+                          'Auto': 'Auto (inherit graph)',
+                          'Line': 'Line / Area',
+                          'Bar': 'Bar',
+                        },
+                        onChanged: (val) {
+                          ProjectState.instance.updateTableProperties(
+                            nodeId,
+                            props.copyWith(seriesType: val),
+                          );
+                        },
+                      ),
                     ),
-                  ),
+                    PropertyRow(
+                      label: 'Effective',
+                      child: Text(
+                        effectiveType == 'Bar'
+                            ? 'Bar series'
+                            : 'Line / Area curve',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: PrimeTheme.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                PropertyRow(
-                  label: 'Thickness',
-                  child: Row(
+
+                if (effectiveType == 'Bar')
+                  _buildBarStyleSection(context, props),
+
+                // Section 3: Line Style
+                if (effectiveType == 'Line')
+                  PropertySection(
+                    title: 'Line Style',
+                    icon: Icons.timeline,
+                    commandNotifier: sectionCommands,
                     children: [
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderTheme.of(context).copyWith(
-                            trackHeight: 2,
-                            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                            overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                            activeTrackColor: PrimeTheme.primaryAccent,
-                            inactiveTrackColor: PrimeTheme.borderSide,
-                            thumbColor: Colors.white,
-                          ),
-                          child: Slider(
-                            value: props.lineThickness.clamp(0.5, 10.0),
-                            min: 0.5,
-                            max: 10.0,
+                      PropertyRow(
+                        label: 'Line Visible',
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: PrimeSwitch(
+                            value: props.lineVisible,
                             onChanged: (val) {
                               ProjectState.instance.updateTableProperties(
                                 nodeId,
-                                props.copyWith(lineThickness: val),
+                                props.copyWith(lineVisible: val),
                               );
                             },
                           ),
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      SizedBox(
-                        width: 58,
-                        child: PrimeNumberField(
-                          value: props.lineThickness,
-                          step: 0.5,
-                          min: 0.5,
-                          max: 20.0,
-                          precision: 1,
+                      PropertyRow(
+                        label: 'Line Pattern',
+                        child: PrimeSelect<String>(
+                          value: props.lineStyle,
+                          options: const {
+                            'Full': 'Solid (Full)',
+                            'Dashed': 'Dashed (── ──)',
+                            'Dotted': 'Dotted (••••)',
+                            'Dash-Dot': 'Dash-Dot (── • ──)',
+                          },
                           onChanged: (val) {
-                            if (val != null) {
+                            ProjectState.instance.updateTableProperties(
+                              nodeId,
+                              props.copyWith(lineStyle: val),
+                            );
+                          },
+                        ),
+                      ),
+                      PropertyRow(
+                        label: 'Line Color',
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: PrimeColorPicker(
+                            hexColor: props.lineColor,
+                            label: 'Line Color',
+                            onChanged: (c) {
                               ProjectState.instance.updateTableProperties(
                                 nodeId,
-                                props.copyWith(lineThickness: val),
+                                props.copyWith(lineColor: c),
                               );
-                            }
-                          },
+                            },
+                          ),
+                        ),
+                      ),
+                      PropertyRow(
+                        label: 'Thickness',
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: SliderTheme(
+                                data: SliderTheme.of(context).copyWith(
+                                  trackHeight: 2,
+                                  thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 5,
+                                  ),
+                                  overlayShape: const RoundSliderOverlayShape(
+                                    overlayRadius: 10,
+                                  ),
+                                  activeTrackColor: PrimeTheme.primaryAccent,
+                                  inactiveTrackColor: PrimeTheme.borderSide,
+                                  thumbColor: Colors.white,
+                                ),
+                                child: Slider(
+                                  value: props.lineThickness.clamp(0.5, 10.0),
+                                  min: 0.5,
+                                  max: 10.0,
+                                  onChanged: (val) {
+                                    ProjectState.instance.updateTableProperties(
+                                      nodeId,
+                                      props.copyWith(lineThickness: val),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            SizedBox(
+                              width: 58,
+                              child: PrimeNumberField(
+                                value: props.lineThickness,
+                                step: 0.5,
+                                min: 0.5,
+                                max: 20.0,
+                                precision: 1,
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    ProjectState.instance.updateTableProperties(
+                                      nodeId,
+                                      props.copyWith(lineThickness: val),
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
 
-            // Section 3: Markers
-            PropertySection(
-              title: 'Markers',
-              icon: Icons.scatter_plot,
-              commandNotifier: sectionCommands,
-              children: [
-                PropertyRow(
-                  label: 'Marker Visible',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeSwitch(
-                      value: props.markerVisible,
-                      onChanged: (val) {
+                // Section 4: Area Fill
+                if (effectiveType == 'Line')
+                  _AreaFillSection(
+                    sectionCommands: sectionCommands,
+                    fillArea: props.fillArea,
+                    fillOpacity: props.fillOpacity,
+                    lineColor: props.lineColor,
+                    fillColor: props.fillColor,
+                    onFillAreaChanged: (val) =>
                         ProjectState.instance.updateTableProperties(
                           nodeId,
-                          props.copyWith(markerVisible: val),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Marker Shape',
-                  child: PrimeSelect<String>(
-                    value: props.markerType,
-                    options: const {
-                      'Circle': 'Circle (●)',
-                      'Square': 'Square (■)',
-                      'Cross': 'Cross (+)',
-                      'X': 'X Marker (×)',
-                      'Triangle up': 'Triangle Up (▲)',
-                      'Triangle down': 'Triangle Down (▼)',
-                    },
-                    onChanged: (val) {
-                      ProjectState.instance.updateTableProperties(
-                        nodeId,
-                        props.copyWith(markerType: val),
-                      );
-                    },
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Marker Color',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeColorPicker(
-                      hexColor: props.markerColor,
-                      label: 'Marker Color',
-                      onChanged: (c) {
-                        ProjectState.instance.updateTableProperties(
-                          nodeId,
-                          props.copyWith(markerColor: c),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                if (props.markerVisible)
-                  PropertyRow(
-                    label: 'Marker Size',
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: SliderTheme(
-                            data: SliderTheme.of(context).copyWith(
-                              trackHeight: 2,
-                              thumbShape: const RoundSliderThumbShape(
-                                enabledThumbRadius: 5,
-                              ),
-                              overlayShape: const RoundSliderOverlayShape(
-                                overlayRadius: 10,
-                              ),
-                              activeTrackColor: PrimeTheme.primaryAccent,
-                              inactiveTrackColor: PrimeTheme.borderSide,
-                              thumbColor: Colors.white,
-                            ),
-                            child: Slider(
-                              value: props.markerSize.clamp(1.0, 16.0),
-                              min: 1.0,
-                              max: 16.0,
-                              onChanged: (val) {
-                                ProjectState.instance.updateTableProperties(
-                                  nodeId,
-                                  props.copyWith(markerSize: val),
-                                );
-                              },
-                            ),
-                          ),
+                          props.copyWith(fillArea: val),
                         ),
-                        const SizedBox(width: 6),
-                        SizedBox(
-                          width: 58,
-                          child: PrimeNumberField(
-                            value: props.markerSize,
-                            step: 0.5,
-                            min: 1.0,
-                            max: 20.0,
-                            precision: 1,
+                    onFillOpacityChanged: (val) =>
+                        ProjectState.instance.updateTableProperties(
+                          nodeId,
+                          props.copyWith(fillOpacity: val),
+                        ),
+                    onFillColorChanged: (val) =>
+                        ProjectState.instance.updateTableProperties(
+                          nodeId,
+                          props.copyWith(fillColor: () => val),
+                        ),
+                  ),
+
+                // Section 5: Markers
+                if (effectiveType == 'Line')
+                  PropertySection(
+                    title: 'Markers',
+                    icon: Icons.scatter_plot,
+                    commandNotifier: sectionCommands,
+                    children: [
+                      PropertyRow(
+                        label: 'Marker Visible',
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: PrimeSwitch(
+                            value: props.markerVisible,
                             onChanged: (val) {
-                              if (val != null) {
-                                ProjectState.instance.updateTableProperties(
-                                  nodeId,
-                                  props.copyWith(markerSize: val),
-                                );
-                              }
+                              ProjectState.instance.updateTableProperties(
+                                nodeId,
+                                props.copyWith(markerVisible: val),
+                              );
                             },
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                      PropertyRow(
+                        label: 'Marker Shape',
+                        child: PrimeSelect<String>(
+                          value: props.markerType,
+                          options: const {
+                            'Circle': 'Circle (●)',
+                            'Square': 'Square (■)',
+                            'Cross': 'Cross (+)',
+                            'X': 'X Marker (×)',
+                            'Triangle up': 'Triangle Up (▲)',
+                            'Triangle down': 'Triangle Down (▼)',
+                          },
+                          onChanged: (val) {
+                            ProjectState.instance.updateTableProperties(
+                              nodeId,
+                              props.copyWith(markerType: val),
+                            );
+                          },
+                        ),
+                      ),
+                      PropertyRow(
+                        label: 'Marker Color',
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: PrimeColorPicker(
+                            hexColor: props.markerColor,
+                            label: 'Marker Color',
+                            onChanged: (c) {
+                              ProjectState.instance.updateTableProperties(
+                                nodeId,
+                                props.copyWith(markerColor: c),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      if (props.markerVisible)
+                        PropertyRow(
+                          label: 'Marker Size',
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: SliderTheme(
+                                  data: SliderTheme.of(context).copyWith(
+                                    trackHeight: 2,
+                                    thumbShape: const RoundSliderThumbShape(
+                                      enabledThumbRadius: 5,
+                                    ),
+                                    overlayShape: const RoundSliderOverlayShape(
+                                      overlayRadius: 10,
+                                    ),
+                                    activeTrackColor: PrimeTheme.primaryAccent,
+                                    inactiveTrackColor: PrimeTheme.borderSide,
+                                    thumbColor: Colors.white,
+                                  ),
+                                  child: Slider(
+                                    value: props.markerSize.clamp(1.0, 16.0),
+                                    min: 1.0,
+                                    max: 16.0,
+                                    onChanged: (val) {
+                                      ProjectState.instance
+                                          .updateTableProperties(
+                                            nodeId,
+                                            props.copyWith(markerSize: val),
+                                          );
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              SizedBox(
+                                width: 58,
+                                child: PrimeNumberField(
+                                  value: props.markerSize,
+                                  step: 0.5,
+                                  min: 1.0,
+                                  max: 20.0,
+                                  precision: 1,
+                                  onChanged: (val) {
+                                    if (val != null) {
+                                      ProjectState.instance
+                                          .updateTableProperties(
+                                            nodeId,
+                                            props.copyWith(markerSize: val),
+                                          );
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
-              ],
-            ),
 
-            // Section 4: Error Bars
-            PropertySection(
-              title: 'Error Bars',
-              icon: Icons.error_outline,
-              commandNotifier: sectionCommands,
-              children: [
-                PropertyRow(
-                  label: 'Show Error Bars',
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PrimeSwitch(
-                      value: props.showErrorBars,
-                      onChanged: (val) {
-                        ProjectState.instance.updateTableProperties(
-                          nodeId,
-                          props.copyWith(showErrorBars: val),
-                        );
-                      },
+                // Section 4: Error Bars
+                PropertySection(
+                  title: 'Error Bars',
+                  icon: Icons.error_outline,
+                  commandNotifier: sectionCommands,
+                  children: [
+                    PropertyRow(
+                      label: 'Show Error Bars',
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: PrimeSwitch(
+                          value: props.showErrorBars,
+                          onChanged: (val) {
+                            ProjectState.instance.updateTableProperties(
+                              nodeId,
+                              props.copyWith(showErrorBars: val),
+                            );
+                          },
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                PropertyRow(
-                  label: 'Error Bar Color',
-                  child: _ThemeColorRow(
-                    value: props.errorBarColor,
-                    label: 'Error Bar Color',
-                    fallback: props.lineColor,
-                    resetTooltip: 'Match line color',
-                    onChanged: (val) {
-                      ProjectState.instance.updateTableProperties(
-                        nodeId,
-                        props.copyWith(errorBarColor: () => val),
-                      );
-                    },
-                  ),
+                    PropertyRow(
+                      label: 'Error Bar Color',
+                      child: _ThemeColorRow(
+                        value: props.errorBarColor,
+                        label: 'Error Bar Color',
+                        fallback: props.lineColor,
+                        resetTooltip: 'Match line color',
+                        onChanged: (val) {
+                          ProjectState.instance.updateTableProperties(
+                            nodeId,
+                            props.copyWith(errorBarColor: () => val),
+                          );
+                        },
+                      ),
+                    ),
+                    if (effectiveType == 'Bar')
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          normalizedBarOrientation(
+                                    graphProps?.barOrientation,
+                                  ) ==
+                                  'Horizontal'
+                              ? 'Horizontal bars use the ±X error columns.'
+                              : 'Vertical bars use the ±Y error columns.',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: PrimeTheme.textSecondary,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ],
-            ),
-          ],
+            );
+          },
         );
       },
     );
+  }
+
+  Widget _buildBarStyleSection(BuildContext context, TableProperties props) {
+    return PropertySection(
+      title: 'Bar Style',
+      icon: Icons.bar_chart,
+      commandNotifier: sectionCommands,
+      children: [
+        PropertyRow(
+          label: 'Visible',
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: PrimeSwitch(
+              value: props.lineVisible,
+              onChanged: (val) {
+                ProjectState.instance.updateTableProperties(
+                  nodeId,
+                  props.copyWith(lineVisible: val),
+                );
+              },
+            ),
+          ),
+        ),
+        PropertyRow(
+          label: 'Fill Color',
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: PrimeColorPicker(
+              hexColor: props.lineColor,
+              label: 'Bar Fill Color',
+              onChanged: (c) {
+                ProjectState.instance.updateTableProperties(
+                  nodeId,
+                  props.copyWith(lineColor: c),
+                );
+              },
+            ),
+          ),
+        ),
+        PropertyRow(
+          label: 'Border Color',
+          child: _ThemeColorRow(
+            value: props.barBorderColor,
+            label: 'Bar Border Color',
+            fallback: _defaultAxisColor,
+            resetTooltip: 'Auto (axes color)',
+            onChanged: (val) {
+              ProjectState.instance.updateTableProperties(
+                nodeId,
+                props.copyWith(barBorderColor: () => val),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            'Orientation, grouping and width live on the parent graph.',
+            style: TextStyle(fontSize: 10, color: PrimeTheme.textSecondary),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPieInspector(BuildContext context, TableProperties props) {
+    final state = ProjectState.instance;
+    return ListView(
+      padding: const EdgeInsets.all(10.0),
+      children: [
+        PropertySection(
+          title: 'Identification',
+          icon: Icons.label,
+          commandNotifier: sectionCommands,
+          children: [
+            PropertyRow(
+              label: 'Display Name',
+              child: _buildLatexField(
+                'Display Name',
+                'legendDisplayName',
+                props.legendDisplayName,
+                (val) => ProjectState.instance.updateTableProperties(
+                  nodeId,
+                  props.copyWith(legendDisplayName: val),
+                ),
+              ),
+            ),
+            PropertyRow(
+              label: 'Slices',
+              child: Text(
+                'Colors are edited per visible slice; the graph palette fills '
+                'the rest.',
+                style: TextStyle(fontSize: 10, color: PrimeTheme.textSecondary),
+              ),
+            ),
+          ],
+        ),
+        PropertySection(
+          title: 'Slice Colors',
+          icon: Icons.pie_chart,
+          commandNotifier: sectionCommands,
+          children: [
+            ValueListenableBuilder<DTODataTable?>(
+              valueListenable: state.activeTable,
+              builder: (context, table, _) {
+                if (table == null || table.id != nodeId) {
+                  return Text(
+                    'Select the pie dataset to edit slice colors.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: PrimeTheme.textSecondary,
+                    ),
+                  );
+                }
+                final graphProps = state.activeGraphProps.value;
+                final rows = _pieColorRows(table, graphProps, props);
+                if (rows.isEmpty) {
+                  return Text(
+                    'No positive slice values yet.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: PrimeTheme.textSecondary,
+                    ),
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (props.sliceColors.isNotEmpty)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () {
+                            ProjectState.instance.updateTableProperties(
+                              nodeId,
+                              props.copyWith(sliceColors: const []),
+                            );
+                          },
+                          icon: const Icon(Icons.restart_alt, size: 14),
+                          label: const Text(
+                            'Reset to Palette',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ),
+                    for (final row in rows)
+                      PropertyRow(
+                        label: row.label,
+                        tooltip:
+                            'Source row ${row.sourceIndex + 1} · '
+                            '${formatTickLabel(row.value, graphProps: graphProps)}',
+                        child: Row(
+                          children: [
+                            PrimeColorPicker(
+                              hexColor: row.colorHex,
+                              label: row.label,
+                              onChanged: (c) {
+                                final colors = List<String>.from(
+                                  props.sliceColors,
+                                );
+                                while (colors.length <= row.sourceIndex) {
+                                  colors.add('');
+                                }
+                                colors[row.sourceIndex] = c;
+                                ProjectState.instance.updateTableProperties(
+                                  nodeId,
+                                  props.copyWith(sliceColors: colors),
+                                );
+                              },
+                            ),
+                            if (row.hasOverride) ...[
+                              const SizedBox(width: 6),
+                              Tooltip(
+                                message: 'Use palette color',
+                                child: InkWell(
+                                  onTap: () {
+                                    final colors = List<String>.from(
+                                      props.sliceColors,
+                                    );
+                                    if (row.sourceIndex < colors.length) {
+                                      colors[row.sourceIndex] = '';
+                                      ProjectState.instance
+                                          .updateTableProperties(
+                                            nodeId,
+                                            props.copyWith(sliceColors: colors),
+                                          );
+                                    }
+                                  },
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(4),
+                                    child: Icon(
+                                      Icons.restart_alt,
+                                      size: 13,
+                                      color: PrimeTheme.primaryAccent,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  List<
+    ({
+      int sourceIndex,
+      String label,
+      double value,
+      String colorHex,
+      bool hasOverride,
+    })
+  >
+  _pieColorRows(
+    DTODataTable table,
+    GraphProperties? graphProps,
+    TableProperties props,
+  ) {
+    if (table.columns.isEmpty) return const [];
+
+    DTODataColumn? xCol;
+    DTODataColumn? yCol;
+    DTODataColumn? textCol;
+    for (final col in table.columns) {
+      if (col.role == DTOColumnRole.x && xCol == null) xCol = col;
+      if (col.role == DTOColumnRole.y && yCol == null) yCol = col;
+      if (col.role == DTOColumnRole.text && textCol == null) textCol = col;
+    }
+    if (yCol == null) {
+      final numeric = [
+        for (final col in table.columns)
+          if (col.role != DTOColumnRole.text) col,
+      ];
+      if (numeric.length > 1) {
+        yCol = numeric[1];
+      } else if (numeric.isNotEmpty) {
+        yCol = numeric.first;
+      }
+    }
+    if (yCol == null) return const [];
+
+    final palette = _slicePaletteColors(graphProps);
+    var rowCount = 0;
+    for (final col in table.columns) {
+      rowCount = math.max(rowCount, col.data.length);
+    }
+    if (textCol != null) {
+      rowCount = math.max(rowCount, textCol.textData.length);
+    }
+
+    final rows =
+        <
+          ({
+            int sourceIndex,
+            String label,
+            double value,
+            String colorHex,
+            bool hasOverride,
+          })
+        >[];
+    for (var row = 0; row < rowCount; row++) {
+      final value = row < yCol.data.length ? yCol.data[row] : double.nan;
+      if (!value.isFinite || value <= 0) continue;
+
+      final text = textCol != null && row < textCol.textData.length
+          ? textCol.textData[row].trim()
+          : '';
+      final String label;
+      if (text.isNotEmpty) {
+        label = text;
+      } else if (xCol != null &&
+          row < xCol.data.length &&
+          xCol.data[row].isFinite) {
+        label = formatTickLabel(xCol.data[row], graphProps: graphProps);
+      } else {
+        label = 'Slice ${row + 1}';
+      }
+
+      final override = row < props.sliceColors.length
+          ? props.sliceColors[row].trim()
+          : '';
+      rows.add((
+        sourceIndex: row,
+        label: label,
+        value: value,
+        colorHex: override.isNotEmpty
+            ? override
+            : palette[row % palette.length],
+        hasOverride: override.isNotEmpty,
+      ));
+    }
+    return rows;
+  }
+
+  List<String> _slicePaletteColors(GraphProperties? graphProps) {
+    try {
+      final resolved = paletteColors(
+        palette: (graphProps?.piePalette ?? 'Tab10').trim(),
+      );
+      if (resolved.isNotEmpty) return resolved;
+    } catch (_) {
+      // Unknown/deleted custom palette: mirror the painter's Tab10 fallback.
+    }
+    return [for (final color in AcademicPalettes.tab10) _colorHex(color)];
+  }
+
+  String _normalizedSeriesType(TableProperties props) {
+    final raw = props.seriesType.trim().toLowerCase();
+    if (raw == 'bar') return 'Bar';
+    if (raw == 'line' || raw == 'xy' || raw == 'area') return 'Line';
+    return 'Auto';
   }
 
   Widget _buildLatexField(

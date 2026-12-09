@@ -147,7 +147,7 @@ class _PrimeSearchBarState extends State<PrimeSearchBar> {
   _SearchEntry _nodeEntry(ProjectNode node) {
     final (icon, color) = switch (node.nodeType) {
       NodeType.folder => (Icons.folder_outlined, PrimeTheme.textSecondary),
-      NodeType.plot => (Icons.show_chart, PrimeTheme.primaryAccent),
+      NodeType.plot => _graphNodeIcon(node.id),
       NodeType.dataset => (Icons.table_chart, PrimeTheme.textPrimary),
       NodeType.function => (Icons.functions, Colors.purpleAccent),
       NodeType.shape => (Icons.category, Colors.orangeAccent),
@@ -158,6 +158,14 @@ class _PrimeSearchBarState extends State<PrimeSearchBar> {
       label: node.name,
       onActivate: () => ProjectState.instance.selectProjectNode(node.id),
     );
+  }
+
+  (IconData, Color) _graphNodeIcon(String graphId) {
+    return switch (ProjectState.instance.graphChartType(graphId)) {
+      'Bar' => (Icons.bar_chart, PrimeTheme.primaryAccent),
+      'Pie' => (Icons.pie_chart, PrimeTheme.primaryAccent),
+      _ => (Icons.show_chart, PrimeTheme.primaryAccent),
+    };
   }
 
   List<_SearchEntry> _commandEntries() {
@@ -224,6 +232,18 @@ class _PrimeSearchBarState extends State<PrimeSearchBar> {
         onActivate: () => st.newGraph(),
       ),
       _SearchEntry(
+        icon: Icons.bar_chart,
+        iconColor: PrimeTheme.textSecondary,
+        label: 'Add Bar Chart',
+        onActivate: () => st.newGraph(chartType: 'Bar'),
+      ),
+      _SearchEntry(
+        icon: Icons.pie_chart,
+        iconColor: PrimeTheme.textSecondary,
+        label: 'Add Pie Chart',
+        onActivate: () => st.newGraph(chartType: 'Pie'),
+      ),
+      _SearchEntry(
         icon: Icons.settings_outlined,
         iconColor: PrimeTheme.textSecondary,
         label: 'Settings…',
@@ -246,7 +266,8 @@ class _PrimeSearchBarState extends State<PrimeSearchBar> {
   // -------------------------------------------------------------------------
 
   void _refreshOverlay() {
-    final visible = _focusNode.hasFocus &&
+    final visible =
+        _focusNode.hasFocus &&
         _controller.text.trim().isNotEmpty &&
         (_nodes.isNotEmpty || _commands.isNotEmpty);
     if (!visible) {
@@ -377,8 +398,12 @@ class _PrimeSearchBarState extends State<PrimeSearchBar> {
         : label.toLowerCase().indexOf(query.toLowerCase());
     final base = TextStyle(fontSize: 12, color: PrimeTheme.textPrimary);
     if (idx < 0) {
-      return Text(label,
-          style: base, maxLines: 1, overflow: TextOverflow.ellipsis);
+      return Text(
+        label,
+        style: base,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
     }
     return Text.rich(
       TextSpan(
@@ -416,8 +441,9 @@ class _PrimeSearchBarState extends State<PrimeSearchBar> {
     final total = _nodes.length + _commands.length;
     if (total == 0) return;
     final index = _highlighted.clamp(0, total - 1);
-    final entry =
-        index < _nodes.length ? _nodes[index] : _commands[index - _nodes.length];
+    final entry = index < _nodes.length
+        ? _nodes[index]
+        : _commands[index - _nodes.length];
     _activate(entry);
   }
 
@@ -504,8 +530,9 @@ class _PrimeSearchBarState extends State<PrimeSearchBar> {
                         hintText: 'Search nodes or commands… (Ctrl + F)',
                         hintStyle: TextStyle(
                           fontSize: 12,
-                          color:
-                              PrimeTheme.textSecondary.withValues(alpha: 0.7),
+                          color: PrimeTheme.textSecondary.withValues(
+                            alpha: 0.7,
+                          ),
                         ),
                       ),
                       onSubmitted: (_) => _activateHighlighted(),
@@ -541,4 +568,3 @@ class _PrimeSearchBarState extends State<PrimeSearchBar> {
     );
   }
 }
-

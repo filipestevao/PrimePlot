@@ -3,6 +3,66 @@
 
 import '../src/rust/api/properties.dart';
 
+/// Canonical chart family: `"XY"`, `"Bar"`, or `"Pie"`.
+String normalizedChartType(String? raw) {
+  switch ((raw ?? 'XY').trim().toLowerCase().replaceAll('_', ' ')) {
+    case 'bar':
+    case 'bar chart':
+      return 'Bar';
+    case 'pie':
+    case 'pie chart':
+    case 'donut':
+      return 'Pie';
+    default:
+      return 'XY';
+  }
+}
+
+/// Canonical bar orientation: `"Vertical"` (default) or `"Horizontal"`.
+String normalizedBarOrientation(String? raw) =>
+    (raw ?? '').trim().toLowerCase() == 'horizontal'
+    ? 'Horizontal'
+    : 'Vertical';
+
+/// Canonical bar grouping: `"Grouped"` (default), `"Stacked"`, or
+/// `"Stacked100"`.
+String normalizedBarMode(String? raw) {
+  final value = (raw ?? '').trim().toLowerCase().replaceAll('_', ' ');
+  if (value == 'stacked100' ||
+      value == 'stacked 100' ||
+      value == '100% stacked' ||
+      value == '100%') {
+    return 'Stacked100';
+  }
+  if (value == 'stacked') return 'Stacked';
+  return 'Grouped';
+}
+
+/// Canonical Pie label mode used by the inspector dropdown.
+String normalizedPieLabelMode(String? raw) {
+  final value = (raw ?? '')
+      .trim()
+      .toLowerCase()
+      .replaceAll('_', ' ')
+      .replaceAll('-', ' ');
+  if (value == 'none' || value == 'no labels' || value == 'off') {
+    return 'None';
+  }
+  if (value == 'percent' || value == 'percentage') return 'Percent';
+  if (value == 'value' || value == 'values') return 'Value';
+  if (value == 'label' || value == 'category') return 'Label';
+  return 'Label + Percent';
+}
+
+/// Effective Cartesian series type: `Auto` follows the parent graph (`Bar`
+/// when `chartType == "Bar"`, otherwise Line).
+String effectiveSeriesType(TableProperties props, GraphProperties? graphProps) {
+  final raw = props.seriesType.trim().toLowerCase();
+  if (raw == 'bar') return 'Bar';
+  if (raw == 'line' || raw == 'xy' || raw == 'area') return 'Line';
+  return normalizedChartType(graphProps?.chartType) == 'Bar' ? 'Bar' : 'Line';
+}
+
 extension GraphPropertiesExt on GraphProperties {
   GraphProperties copyWith({
     double? Function()? xMin,

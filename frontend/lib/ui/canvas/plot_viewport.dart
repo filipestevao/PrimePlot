@@ -62,8 +62,7 @@ class _PlotViewportState extends State<PlotViewport> {
   Offset? _marqueeStart;
   Rect? _marquee;
 
-  bool get _isPie =>
-      (widget.graphProps?.chartType ?? 'XY').trim().toLowerCase() == 'pie';
+  bool get _isPie => normalizedChartType(widget.graphProps?.chartType) == 'Pie';
 
   bool get _canNavigate =>
       !_isPie && widget.plotId != null && widget.graphProps != null;
@@ -338,8 +337,7 @@ class _PlotViewportState extends State<PlotViewport> {
   void didUpdateWidget(covariant PlotViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     final wasPie =
-        (oldWidget.graphProps?.chartType ?? 'XY').trim().toLowerCase() ==
-        'pie';
+        normalizedChartType(oldWidget.graphProps?.chartType) == 'Pie';
     final plotChanged = oldWidget.plotId != widget.plotId;
     final pieDataChanged =
         _isPie && oldWidget.pieSlices.length != widget.pieSlices.length;
@@ -451,8 +449,18 @@ class _ViewportOverlay extends CustomPainter {
       final paint = Paint()
         ..color = PrimeTheme.textSecondary.withValues(alpha: 0.5)
         ..strokeWidth = 1.0;
-      _dashLine(canvas, Offset(h.dx, rect.top), Offset(h.dx, rect.bottom), paint);
-      _dashLine(canvas, Offset(rect.left, h.dy), Offset(rect.right, h.dy), paint);
+      _dashLine(
+        canvas,
+        Offset(h.dx, rect.top),
+        Offset(h.dx, rect.bottom),
+        paint,
+      );
+      _dashLine(
+        canvas,
+        Offset(rect.left, h.dy),
+        Offset(rect.right, h.dy),
+        paint,
+      );
     }
 
     final m = marquee;

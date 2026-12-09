@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/latex_symbols.dart';
 import '../../core/number_format.dart';
+import '../../core/properties_ext.dart';
 import '../../core/state.dart';
 import '../../core/theme.dart';
 import '../../src/rust/api/data.dart';
@@ -156,19 +157,6 @@ String _legendSeriesName(
     name = substituteSymbols(name);
   }
   return name;
-}
-
-/// Resolves a dataset's effective Cartesian series type. `Auto` follows the
-/// parent graph (`Bar` when `chartType == "Bar"`, otherwise Line).
-String _effectiveSeriesType(
-  TableProperties props,
-  GraphProperties? graphProps,
-) {
-  final raw = props.seriesType.trim().toLowerCase();
-  if (raw == 'bar') return 'Bar';
-  if (raw == 'line' || raw == 'xy' || raw == 'area') return 'Line';
-  final chart = (graphProps?.chartType ?? 'XY').trim().toLowerCase();
-  return chart == 'bar' ? 'Bar' : 'Line';
 }
 
 /// Right margin reserved by an `Outside Right` legend; 0 otherwise (and for
@@ -372,18 +360,21 @@ class PlotCanvas extends StatelessWidget {
             return ValueListenableBuilder<GraphProperties?>(
               valueListenable: ProjectState.instance.activeGraphProps,
               builder: (context, graphProps, child) {
-                final chartKind = (graphProps?.chartType ?? 'XY')
-                    .trim()
-                    .toLowerCase();
-                if (chartKind == 'pie') {
-                  return _buildPieChart(
-                    graphProps: graphProps,
-                    tables: toPlotScoped,
-                    seriesRefs: seriesRefs,
-                    selectedDatasetId: selectDataset ? selectedId : null,
-                    transparent: transparent,
-                    exporting: exporting,
-                    formatKey: formatKey,
+                final chartKind = normalizedChartType(graphProps?.chartType);
+                if (chartKind == 'Pie') {
+                  // Per-slice overrides live in TableProperties, so repaint
+                  // the Pie canvas when the selected dataset's props change.
+                  return ValueListenableBuilder<TableProperties?>(
+                    valueListenable: ProjectState.instance.activeTableProps,
+                    builder: (context, _, _) => _buildPieChart(
+                      graphProps: graphProps,
+                      tables: toPlotScoped,
+                      seriesRefs: seriesRefs,
+                      selectedDatasetId: selectDataset ? selectedId : null,
+                      transparent: transparent,
+                      exporting: exporting,
+                      formatKey: formatKey,
+                    ),
                   );
                 }
                 return ValueListenableBuilder<TableProperties?>(
@@ -598,7 +589,7 @@ class PlotCanvas extends StatelessWidget {
                           );
                         }
 
-                        if (_effectiveSeriesType(props, graphProps) == 'Bar') {
+                        if (effectiveSeriesType(props, graphProps) == 'Bar') {
                           if (!barBasisSet) {
                             barBasisSet = true;
                             barLabels =
@@ -2143,9 +2134,7 @@ class _MultiSeriesPlotPainter extends CustomPainter {
                 ? _parseColor(series.errorColorHex!, color)
                 : color;
             final errorPaint = Paint()
-              ..color = dimmed
-                  ? errorColor.withValues(alpha: 0.45)
-                  : errorColor
+              ..color = dimmed ? errorColor.withValues(alpha: 0.45) : errorColor
               ..strokeWidth = 1.5
               ..style = PaintingStyle.stroke
               ..strokeCap = StrokeCap.round
@@ -2942,7 +2931,8 @@ class _PiePlotPainter extends CustomPainter {
       final item = _PieOutsideLabel(
         painter: painter,
         sideRight: sideRight,
-        anchor: geometry.center +
+        anchor:
+            geometry.center +
             Offset(cos * geometry.outerRadius, sin * geometry.outerRadius),
         desiredY: geometry.center.dy + sin * geometry.outerRadius,
       );
@@ -2979,19 +2969,13 @@ class _PiePlotPainter extends CustomPainter {
             geometry.center.dx + direction * (geometry.outerRadius + 18);
         final endX =
             geometry.center.dx + direction * (geometry.outerRadius + 28);
-        canvas.drawLine(
-          item.anchor,
-          Offset(elbowX, item.y),
-          linePaint,
-        );
+        canvas.drawLine(item.anchor, Offset(elbowX, item.y), linePaint);
         canvas.drawLine(
           Offset(elbowX, item.y),
           Offset(endX, item.y),
           linePaint,
         );
-        final textX = item.sideRight
-            ? endX + 5
-            : endX - 5 - item.painter.width;
+        final textX = item.sideRight ? endX + 5 : endX - 5 - item.painter.width;
         item.painter.paint(
           canvas,
           Offset(textX, item.y - item.painter.height / 2),

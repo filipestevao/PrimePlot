@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../src/rust/api/project.dart';
 import '../../core/theme.dart';
 import '../../core/state.dart';
+import '../../core/properties_ext.dart';
 
 enum TableAction { rename, duplicate, delete }
 
@@ -13,11 +14,7 @@ class _FlatNode {
   final int indent;
   final String parentId;
 
-  _FlatNode({
-    required this.node,
-    required this.indent,
-    required this.parentId,
-  });
+  _FlatNode({required this.node, required this.indent, required this.parentId});
 }
 
 class ProjectExplorer extends StatefulWidget {
@@ -32,17 +29,35 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
   final TextEditingController _editController = TextEditingController();
   final Set<String> _expandedNodes = {};
 
+  String? _lastActiveChartType;
+
   @override
   void initState() {
     super.initState();
-    ProjectState.instance.selectedProjectNodeId.addListener(_onSelectionChanged);
+    ProjectState.instance.selectedProjectNodeId.addListener(
+      _onSelectionChanged,
+    );
+    ProjectState.instance.activeGraphProps.addListener(_onGraphPropsChanged);
   }
 
   void _onSelectionChanged() => setState(() {});
 
+  /// Repaint plot icons when the selected graph's chart family changes.
+  void _onGraphPropsChanged() {
+    final type = normalizedChartType(
+      ProjectState.instance.activeGraphProps.value?.chartType,
+    );
+    if (type == _lastActiveChartType) return;
+    _lastActiveChartType = type;
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
-    ProjectState.instance.selectedProjectNodeId.removeListener(_onSelectionChanged);
+    ProjectState.instance.selectedProjectNodeId.removeListener(
+      _onSelectionChanged,
+    );
+    ProjectState.instance.activeGraphProps.removeListener(_onGraphPropsChanged);
     _editController.dispose();
     super.dispose();
   }
@@ -51,8 +66,10 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
     setState(() {
       _editingNodeId = id;
       _editController.text = currentName;
-      _editController.selection =
-          TextSelection(baseOffset: 0, extentOffset: currentName.length);
+      _editController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: currentName.length,
+      );
     });
   }
 
@@ -63,7 +80,8 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
     setState(() => _editingNodeId = null);
   }
 
-  bool _isSelected(String id) => ProjectState.instance.selectedProjectNodeId.value == id;
+  bool _isSelected(String id) =>
+      ProjectState.instance.selectedProjectNodeId.value == id;
 
   ProjectNode? _findNodeById(ProjectNode root, String id) {
     if (root.id == id) return root;
@@ -77,19 +95,29 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
   List<_FlatNode> _flattenTree(ProjectNode root) {
     final List<_FlatNode> flatList = [];
     // Do not add root to flatList, so it remains hidden.
-    
+
     // _expandedNodes stores the nodes that are COLLAPSED (hidden children)
     if (!_expandedNodes.contains(root.id)) {
       for (final child in root.children) {
-        _traverseNode(child, 0, root.id, flatList); // Children of root start at indent 0
+        _traverseNode(
+          child,
+          0,
+          root.id,
+          flatList,
+        ); // Children of root start at indent 0
       }
     }
     return flatList;
   }
 
-  void _traverseNode(ProjectNode node, int indent, String parentId, List<_FlatNode> flatList) {
+  void _traverseNode(
+    ProjectNode node,
+    int indent,
+    String parentId,
+    List<_FlatNode> flatList,
+  ) {
     flatList.add(_FlatNode(node: node, indent: indent, parentId: parentId));
-    
+
     if (!_expandedNodes.contains(node.id)) {
       for (final child in node.children) {
         _traverseNode(child, indent + 1, node.id, flatList);
@@ -97,7 +125,12 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
     }
   }
 
-  void _onReorder(int oldIndex, int newIndex, List<_FlatNode> flatNodes, ProjectNode rootNode) {
+  void _onReorder(
+    int oldIndex,
+    int newIndex,
+    List<_FlatNode> flatNodes,
+    ProjectNode rootNode,
+  ) {
     // onReorderItem already compensates newIndex for the removed item —
     // do NOT apply the legacy `newIndex -= 1` adjustment here.
     if (oldIndex == newIndex) {
@@ -106,27 +139,31 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
 
     final draggedItem = flatNodes[oldIndex];
     String targetParentId = '';
-    
-    // Fallback: the node above the drop index. 
+
+    // Fallback: the node above the drop index.
     // If we dropped it at index 0, that's before root, invalid.
     if (newIndex == 0) return;
-    
+
     // Identify what item is just above our drop position. A drop past the
     // last row reports newIndex == length — clamp to the final item.
     final prevNode = flatNodes[newIndex.clamp(0, flatNodes.length - 1)];
 
-    if (draggedItem.node.nodeType == NodeType.dataset || draggedItem.node.nodeType == NodeType.function || draggedItem.node.nodeType == NodeType.shape) {
+    if (draggedItem.node.nodeType == NodeType.dataset ||
+        draggedItem.node.nodeType == NodeType.function ||
+        draggedItem.node.nodeType == NodeType.shape) {
       // Must go into a plot (chart)
       if (prevNode.node.nodeType == NodeType.plot) {
         // Drop onto a plot: place inside the plot if it's not collapsed
         if (!_expandedNodes.contains(prevNode.node.id)) {
           targetParentId = prevNode.node.id;
         } else {
-          // It's collapsed, so maybe the user meant to drop it into the plot's parent? 
+          // It's collapsed, so maybe the user meant to drop it into the plot's parent?
           // But datasets/functions/shapes can ONLY be in plots. If plot is collapsed, we still put it in this plot.
           targetParentId = prevNode.node.id;
         }
-      } else if (prevNode.node.nodeType == NodeType.dataset || prevNode.node.nodeType == NodeType.function || prevNode.node.nodeType == NodeType.shape) {
+      } else if (prevNode.node.nodeType == NodeType.dataset ||
+          prevNode.node.nodeType == NodeType.function ||
+          prevNode.node.nodeType == NodeType.shape) {
         // Drop onto another dataset/function/shape: put it in the same parent plot
         targetParentId = prevNode.parentId;
       } else {
@@ -143,7 +180,9 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
         }
       } else if (prevNode.node.nodeType == NodeType.plot) {
         targetParentId = prevNode.parentId;
-      } else if (prevNode.node.nodeType == NodeType.dataset || prevNode.node.nodeType == NodeType.function || prevNode.node.nodeType == NodeType.shape) {
+      } else if (prevNode.node.nodeType == NodeType.dataset ||
+          prevNode.node.nodeType == NodeType.function ||
+          prevNode.node.nodeType == NodeType.shape) {
         final plotId = prevNode.parentId;
         final plotNode = flatNodes.firstWhere((n) => n.node.id == plotId);
         targetParentId = plotNode.parentId;
@@ -155,6 +194,21 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
       targetParentId = rootNode.id;
     }
 
+    if (draggedItem.node.nodeType == NodeType.function &&
+        targetParentId.isNotEmpty &&
+        ProjectState.instance.graphChartType(targetParentId) == 'Pie') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Functions cannot be added to a Pie chart.',
+            style: TextStyle(fontSize: 12),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     final draggedId = draggedItem.node.id;
     final inSameParent = draggedItem.parentId == targetParentId;
 
@@ -162,36 +216,46 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
       // Find the old and new index within the parent's children array
       final parentNode = _findNodeById(rootNode, targetParentId);
       if (parentNode == null) return;
-      
+
       int fromIdx = parentNode.children.indexWhere((n) => n.id == draggedId);
       if (fromIdx == -1) return;
-      
+
       // Calculate target index among siblings
       // This is tricky, so we rely on rust backend to handle insert.
       // For now, let's just move it to end, or just accept that dragging down moves it
       // For a more accurate reorder:
       int toIdx = 0;
       for (int i = 0; i <= newIndex; i++) {
-         if (flatNodes[i].parentId == targetParentId && flatNodes[i].node.id != draggedId) {
-            toIdx++;
-         }
+        if (flatNodes[i].parentId == targetParentId &&
+            flatNodes[i].node.id != draggedId) {
+          toIdx++;
+        }
       }
-      ProjectState.instance.reorderGraphChildren(targetParentId, fromIdx, toIdx);
+      ProjectState.instance.reorderGraphChildren(
+        targetParentId,
+        fromIdx,
+        toIdx,
+      );
     } else {
       // Changing parent
       ProjectState.instance.moveProjectNodeWrapper(draggedId, targetParentId);
-      
+
       // Calculate where to place it in the new parent
       final parentNode = _findNodeById(rootNode, targetParentId);
       if (parentNode != null) {
-         int toIdx = 0;
-         for (int i = 0; i <= newIndex; i++) {
-            if (flatNodes[i].parentId == targetParentId && flatNodes[i].node.id != draggedId) {
-               toIdx++;
-            }
-         }
-         // Move is appended to end by default in rust, so fromIdx is children.length
-         ProjectState.instance.reorderGraphChildren(targetParentId, parentNode.children.length, toIdx);
+        int toIdx = 0;
+        for (int i = 0; i <= newIndex; i++) {
+          if (flatNodes[i].parentId == targetParentId &&
+              flatNodes[i].node.id != draggedId) {
+            toIdx++;
+          }
+        }
+        // Move is appended to end by default in rust, so fromIdx is children.length
+        ProjectState.instance.reorderGraphChildren(
+          targetParentId,
+          parentNode.children.length,
+          toIdx,
+        );
       }
     }
   }
@@ -208,7 +272,7 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
         if (rootNode == null) {
           return const Center(child: CircularProgressIndicator());
         }
-        
+
         final flatNodes = _flattenTree(rootNode);
 
         return Material(
@@ -221,7 +285,8 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
               final flatNode = flatNodes[index];
               return _dispatchFlatNode(flatNode, index);
             },
-            onReorderItem: (oldIndex, newIndex) => _onReorder(oldIndex, newIndex, flatNodes, rootNode),
+            onReorderItem: (oldIndex, newIndex) =>
+                _onReorder(oldIndex, newIndex, flatNodes, rootNode),
           ),
         );
       },
@@ -280,9 +345,16 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
   // ---------------------------------------------------------------------------
 
   Widget _buildGraphNode(_FlatNode graphNode, int index) {
+    final icon = switch (ProjectState.instance.graphChartType(
+      graphNode.node.id,
+    )) {
+      'Bar' => Icons.bar_chart,
+      'Pie' => Icons.pie_chart,
+      _ => Icons.show_chart,
+    };
     return _styledTile(
       indent: graphNode.indent,
-      icon: Icons.show_chart,
+      icon: icon,
       iconColor: PrimeTheme.primaryAccent,
       label: graphNode.node.name,
       isEditing: _editingNodeId == graphNode.node.id,
@@ -318,7 +390,9 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                 Icon(
                   Icons.table_chart,
                   size: 16,
-                  color: isSelected ? PrimeTheme.primaryAccent : Colors.greenAccent,
+                  color: isSelected
+                      ? PrimeTheme.primaryAccent
+                      : Colors.greenAccent,
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -329,11 +403,15 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                             controller: _editController,
                             autofocus: true,
                             style: TextStyle(
-                                fontSize: 13, color: PrimeTheme.primaryAccent),
+                              fontSize: 13,
+                              color: PrimeTheme.primaryAccent,
+                            ),
                             decoration: const InputDecoration(
                               isDense: true,
-                              contentPadding:
-                                  EdgeInsets.symmetric(vertical: 0, horizontal: 4),
+                              contentPadding: EdgeInsets.symmetric(
+                                vertical: 0,
+                                horizontal: 4,
+                              ),
                               border: OutlineInputBorder(),
                             ),
                             onSubmitted: (_) => _finishEditing(table.id),
@@ -342,7 +420,9 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                       : Text(
                           table.name,
                           style: TextStyle(
-                              fontSize: 13, color: PrimeTheme.textPrimary),
+                            fontSize: 13,
+                            color: PrimeTheme.textPrimary,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                 ),
@@ -356,7 +436,11 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                           borderRadius: BorderRadius.circular(4),
                           child: Padding(
                             padding: EdgeInsets.all(4),
-                            child: Icon(Icons.more_vert, size: 16, color: PrimeTheme.textSecondary),
+                            child: Icon(
+                              Icons.more_vert,
+                              size: 16,
+                              color: PrimeTheme.textSecondary,
+                            ),
                           ),
                         ),
                       ),
@@ -365,8 +449,13 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                         index: index,
                         child: MouseRegion(
                           cursor: SystemMouseCursors.move,
-                          child: Icon(Icons.drag_handle,
-                              size: 20, color: PrimeTheme.textSecondary.withValues(alpha: 0.5)),
+                          child: Icon(
+                            Icons.drag_handle,
+                            size: 20,
+                            color: PrimeTheme.textSecondary.withValues(
+                              alpha: 0.5,
+                            ),
+                          ),
                         ),
                       ),
                     ] else ...[
@@ -391,14 +480,29 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
   // ---------------------------------------------------------------------------
 
   Widget _buildFunctionNode(_FlatNode flatNode, int index) {
-    return _buildChildItemNode(flatNode, index, Icons.functions, Colors.purpleAccent);
+    return _buildChildItemNode(
+      flatNode,
+      index,
+      Icons.functions,
+      Colors.purpleAccent,
+    );
   }
 
   Widget _buildShapeNode(_FlatNode flatNode, int index) {
-    return _buildChildItemNode(flatNode, index, Icons.category, Colors.orangeAccent);
+    return _buildChildItemNode(
+      flatNode,
+      index,
+      Icons.category,
+      Colors.orangeAccent,
+    );
   }
 
-  Widget _buildChildItemNode(_FlatNode flatNode, int index, IconData iconData, Color iconColor) {
+  Widget _buildChildItemNode(
+    _FlatNode flatNode,
+    int index,
+    IconData iconData,
+    Color iconColor,
+  ) {
     final item = flatNode.node;
     final isEditing = _editingNodeId == item.id;
     final isSelected = _isSelected(item.id);
@@ -431,11 +535,15 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                             controller: _editController,
                             autofocus: true,
                             style: TextStyle(
-                                fontSize: 13, color: PrimeTheme.primaryAccent),
+                              fontSize: 13,
+                              color: PrimeTheme.primaryAccent,
+                            ),
                             decoration: const InputDecoration(
                               isDense: true,
-                              contentPadding:
-                                  EdgeInsets.symmetric(vertical: 0, horizontal: 4),
+                              contentPadding: EdgeInsets.symmetric(
+                                vertical: 0,
+                                horizontal: 4,
+                              ),
                               border: OutlineInputBorder(),
                             ),
                             onSubmitted: (_) => _finishEditing(item.id),
@@ -444,7 +552,9 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                       : Text(
                           item.name,
                           style: TextStyle(
-                              fontSize: 13, color: PrimeTheme.textPrimary),
+                            fontSize: 13,
+                            color: PrimeTheme.textPrimary,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                 ),
@@ -458,7 +568,11 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                           borderRadius: BorderRadius.circular(4),
                           child: Padding(
                             padding: EdgeInsets.all(4),
-                            child: Icon(Icons.more_vert, size: 16, color: PrimeTheme.textSecondary),
+                            child: Icon(
+                              Icons.more_vert,
+                              size: 16,
+                              color: PrimeTheme.textSecondary,
+                            ),
                           ),
                         ),
                       ),
@@ -467,8 +581,13 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
                         index: index,
                         child: MouseRegion(
                           cursor: SystemMouseCursors.move,
-                          child: Icon(Icons.drag_handle,
-                              size: 20, color: PrimeTheme.textSecondary.withValues(alpha: 0.5)),
+                          child: Icon(
+                            Icons.drag_handle,
+                            size: 20,
+                            color: PrimeTheme.textSecondary.withValues(
+                              alpha: 0.5,
+                            ),
+                          ),
                         ),
                       ),
                     ] else ...[
@@ -494,11 +613,15 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
 
   void _showNodeMenu(BuildContext context, ProjectNode node) {
     final RenderBox button = context.findRenderObject() as RenderBox;
-    final RenderBox overlay = Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
+    final RenderBox overlay =
+        Navigator.of(context).overlay!.context.findRenderObject() as RenderBox;
     final RelativeRect position = RelativeRect.fromRect(
       Rect.fromPoints(
         button.localToGlobal(Offset.zero, ancestor: overlay),
-        button.localToGlobal(button.size.bottomRight(Offset.zero), ancestor: overlay),
+        button.localToGlobal(
+          button.size.bottomRight(Offset.zero),
+          ancestor: overlay,
+        ),
       ),
       Offset.zero & overlay.size,
     );
@@ -509,15 +632,24 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
       items: [
         PopupMenuItem(
           value: TableAction.rename,
-          child: Text('Rename', style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13)),
+          child: Text(
+            'Rename',
+            style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
+          ),
         ),
         PopupMenuItem(
           value: TableAction.duplicate,
-          child: Text('Duplicate', style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13)),
+          child: Text(
+            'Duplicate',
+            style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
+          ),
         ),
         const PopupMenuItem(
           value: TableAction.delete,
-          child: Text('Delete', style: TextStyle(color: Colors.redAccent, fontSize: 13)),
+          child: Text(
+            'Delete',
+            style: TextStyle(color: Colors.redAccent, fontSize: 13),
+          ),
         ),
       ],
     ).then((action) {
@@ -626,7 +758,10 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
               style: TextStyle(fontSize: 13, color: PrimeTheme.primaryAccent),
               decoration: const InputDecoration(
                 isDense: true,
-                contentPadding: EdgeInsets.symmetric(vertical: 0, horizontal: 4),
+                contentPadding: EdgeInsets.symmetric(
+                  vertical: 0,
+                  horizontal: 4,
+                ),
                 border: OutlineInputBorder(),
               ),
               onSubmitted: (_) => _finishEditing(node.id),
@@ -635,7 +770,11 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
         : Text(
             node.name,
             style: TextStyle(
-                fontSize: 13, color: isSelected ? PrimeTheme.primaryAccent : PrimeTheme.textPrimary),
+              fontSize: 13,
+              color: isSelected
+                  ? PrimeTheme.primaryAccent
+                  : PrimeTheme.textPrimary,
+            ),
             overflow: TextOverflow.ellipsis,
           );
 
@@ -675,7 +814,11 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
               borderRadius: BorderRadius.circular(4),
               child: Padding(
                 padding: EdgeInsets.all(4),
-                child: Icon(Icons.more_vert, size: 16, color: PrimeTheme.textSecondary),
+                child: Icon(
+                  Icons.more_vert,
+                  size: 16,
+                  color: PrimeTheme.textSecondary,
+                ),
               ),
             ),
           ),
@@ -684,8 +827,11 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
             index: index,
             child: MouseRegion(
               cursor: SystemMouseCursors.move,
-              child: Icon(Icons.drag_handle,
-                  size: 20, color: PrimeTheme.textSecondary.withValues(alpha: 0.5)),
+              child: Icon(
+                Icons.drag_handle,
+                size: 20,
+                color: PrimeTheme.textSecondary.withValues(alpha: 0.5),
+              ),
             ),
           ),
         ] else ...[
@@ -695,10 +841,7 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
             onPressed: () => _finishEditing(node.id),
           ),
         ],
-        if (expandToggle != null) ...[
-          const SizedBox(width: 4),
-          expandToggle,
-        ],
+        if (expandToggle != null) ...[const SizedBox(width: 4), expandToggle],
       ],
     );
 
@@ -715,7 +858,11 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
             padding: EdgeInsets.only(left: leftPad, right: 16),
             child: Row(
               children: [
-                Icon(icon, size: 16, color: isSelected ? PrimeTheme.primaryAccent : iconColor),
+                Icon(
+                  icon,
+                  size: 16,
+                  color: isSelected ? PrimeTheme.primaryAccent : iconColor,
+                ),
                 const SizedBox(width: 16),
                 Expanded(child: titleWidget),
                 trailingWidget,
@@ -737,9 +884,11 @@ class _ProjectExplorerState extends State<ProjectExplorer> {
       borderRadius: BorderRadius.circular(4),
       child: Padding(
         padding: const EdgeInsets.all(3),
-        child: Icon(icon,
-            size: 12,
-            color: color ?? PrimeTheme.textSecondary.withValues(alpha: 0.6)),
+        child: Icon(
+          icon,
+          size: 12,
+          color: color ?? PrimeTheme.textSecondary.withValues(alpha: 0.6),
+        ),
       ),
     );
   }

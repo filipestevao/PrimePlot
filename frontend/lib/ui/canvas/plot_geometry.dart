@@ -1083,9 +1083,7 @@ bool pieUsesOutsideLabels(GraphProperties? graphProps) {
 
 /// Locale-aware percentage string used by slice labels.
 String formatPiePercent(double value, double total, {int precision = 1}) {
-  final pct = total > 0 && total.isFinite
-      ? (value / total) * 100.0
-      : 0.0;
+  final pct = total > 0 && total.isFinite ? (value / total) * 100.0 : 0.0;
   return '${formatNumber(pct, precision: precision)}%';
 }
 
@@ -1143,7 +1141,9 @@ class PieChartGeometry {
     for (var i = 0; i < index && i < sweeps.length; i++) {
       before += sweeps[i];
     }
-    return startAngle + before + (index < sweeps.length ? sweeps[index] : 0) / 2;
+    return startAngle +
+        before +
+        (index < sweeps.length ? sweeps[index] : 0) / 2;
   }
 
   /// Hit-tests a local canvas point against the annulus and angular sweeps.
@@ -1221,8 +1221,8 @@ class PieChartGeometry {
       sweeps: [
         for (final slice in slices)
           ((slice.value.isFinite && slice.value > 0 ? slice.value : 0.0) /
-                  total)
-              .clamp(0.0, 1.0) *
+                      total)
+                  .clamp(0.0, 1.0) *
               2 *
               math.pi,
       ],
@@ -1355,16 +1355,21 @@ PlotView? resolvePlotView({
   var minY = combinedY.reduce(math.min);
   var maxY = combinedY.reduce(math.max);
 
-  final overrideXMin = graphProps?.xMin != null
+  // Stacked100 normalizes the value axis to 0–100%; ignore stale custom
+  // limits on that axis (the category axis remains navigable).
+  final percentBars = barBounds?.mode == BarGroupMode.stacked100;
+  final lockValueX = percentBars && horizontalBars;
+  final lockValueY = percentBars && verticalBars;
+  final overrideXMin = graphProps?.xMin != null && !lockValueX
       ? transformValue(graphProps!.xMin!, xScale)
       : null;
-  final overrideXMax = graphProps?.xMax != null
+  final overrideXMax = graphProps?.xMax != null && !lockValueX
       ? transformValue(graphProps!.xMax!, xScale)
       : null;
-  final overrideYMin = graphProps?.yMin != null
+  final overrideYMin = graphProps?.yMin != null && !lockValueY
       ? transformValue(graphProps!.yMin!, yScale)
       : null;
-  final overrideYMax = graphProps?.yMax != null
+  final overrideYMax = graphProps?.yMax != null && !lockValueY
       ? transformValue(graphProps!.yMax!, yScale)
       : null;
   if (overrideXMin != null) minX = overrideXMin;

@@ -111,53 +111,18 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
                 onSelected: (_ExplorerAction action) {
                   switch (action) {
                     case _ExplorerAction.addGraph:
-                      final root = ProjectState.instance.projectTree.value;
-                      if (root != null) {
-                        // Find first folder (not the root_1 pseudo-folder)
-                        ProjectNode? targetFolder;
-                        void findFolder(ProjectNode node) {
-                          if (node.nodeType == NodeType.folder &&
-                              node.id != 'root_1') {
-                            targetFolder = node;
-                            return;
-                          }
-                          for (var child in node.children) {
-                            if (targetFolder != null) return;
-                            findFolder(child);
-                          }
-                        }
-
-                        findFolder(root);
-                        String? graphId;
-                        if (targetFolder != null) {
-                          graphId = ProjectState.instance
-                              .addProjectNodeAndReturnId(
-                                targetFolder!.id,
-                                'Graph',
-                                NodeType.plot,
-                              );
-                        } else {
-                          // Auto-create folder first
-                          final folderId = ProjectState.instance
-                              .addProjectNodeAndReturnId(
-                                'root_1',
-                                'Folder',
-                                NodeType.folder,
-                              );
-                          graphId = ProjectState.instance
-                              .addProjectNodeAndReturnId(
-                                folderId,
-                                'Graph',
-                                NodeType.plot,
-                              );
-                        }
-                        if (graphId.isNotEmpty) {
-                          ProjectState.instance.selectProjectNode(graphId);
-                        }
-                      }
+                      ProjectState.instance.newGraph();
+                      break;
+                    case _ExplorerAction.addBarChart:
+                      ProjectState.instance.newGraph(chartType: 'Bar');
+                      break;
+                    case _ExplorerAction.addPieChart:
+                      ProjectState.instance.newGraph(chartType: 'Pie');
+                      break;
+                    case _ExplorerAction.addFunction:
+                      ProjectState.instance.newFunction();
                       break;
                     case _ExplorerAction.addTable:
-                    case _ExplorerAction.addFunction:
                       final root = ProjectState.instance.projectTree.value;
                       if (root != null) {
                         // Find first graph (inside any folder or at root)
@@ -175,18 +140,11 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
 
                         findGraph(root);
 
-                        final nodeType = action == _ExplorerAction.addTable
-                            ? NodeType.dataset
-                            : NodeType.function;
-                        final defaultName = action == _ExplorerAction.addTable
-                            ? 'Table'
-                            : 'Function';
-
                         if (targetGraph != null) {
                           ProjectState.instance.addProjectNodeWrapper(
                             targetGraph!.id,
-                            defaultName,
-                            nodeType,
+                            'Table',
+                            NodeType.dataset,
                           );
                         } else {
                           // Auto-create folder → graph → item
@@ -204,8 +162,8 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
                               );
                           ProjectState.instance.addProjectNodeWrapper(
                             graphId,
-                            defaultName,
-                            nodeType,
+                            'Table',
+                            NodeType.dataset,
                           );
                         }
                       }
@@ -239,6 +197,20 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
                         value: _ExplorerAction.addGraph,
                         child: Text(
                           'Add Graph',
+                          style: TextStyle(color: PrimeTheme.textPrimary),
+                        ),
+                      ),
+                      PopupMenuItem<_ExplorerAction>(
+                        value: _ExplorerAction.addBarChart,
+                        child: Text(
+                          'Add Bar Chart',
+                          style: TextStyle(color: PrimeTheme.textPrimary),
+                        ),
+                      ),
+                      PopupMenuItem<_ExplorerAction>(
+                        value: _ExplorerAction.addPieChart,
+                        child: Text(
+                          'Add Pie Chart',
                           style: TextStyle(color: PrimeTheme.textPrimary),
                         ),
                       ),
@@ -431,26 +403,38 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
                   },
                   itemBuilder: (BuildContext context) =>
                       <PopupMenuEntry<String>>[
-                    PopupMenuItem<String>(
-                      value: 'figure',
-                      child: Text('Export Figure…',
-                          style: TextStyle(
-                              color: PrimeTheme.textPrimary, fontSize: 12)),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'data',
-                      child: Text('Export Data…',
-                          style: TextStyle(
-                              color: PrimeTheme.textPrimary, fontSize: 12)),
-                    ),
-                    const PopupMenuDivider(height: 8),
-                    PopupMenuItem<String>(
-                      value: 'copy',
-                      child: Text('Copy Figure to Clipboard',
-                          style: TextStyle(
-                              color: PrimeTheme.textPrimary, fontSize: 12)),
-                    ),
-                  ],
+                        PopupMenuItem<String>(
+                          value: 'figure',
+                          child: Text(
+                            'Export Figure…',
+                            style: TextStyle(
+                              color: PrimeTheme.textPrimary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'data',
+                          child: Text(
+                            'Export Data…',
+                            style: TextStyle(
+                              color: PrimeTheme.textPrimary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        const PopupMenuDivider(height: 8),
+                        PopupMenuItem<String>(
+                          value: 'copy',
+                          child: Text(
+                            'Copy Figure to Clipboard',
+                            style: TextStyle(
+                              color: PrimeTheme.textPrimary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
                 ),
               ],
               child: const FocusScope(
@@ -670,9 +654,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
       _onSelectionChanged,
     );
     ProjectState.instance.propertyMutation.removeListener(_onPropertyMutation);
-    ProjectState.instance.selectedColumn.removeListener(
-      _onColumnFocusChanged,
-    );
+    ProjectState.instance.selectedColumn.removeListener(_onColumnFocusChanged);
     super.dispose();
   }
 
@@ -692,9 +674,9 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
     // Persist the final window geometry before tearing down the engine.
     // Never let a stuck platform channel block the close sequence.
     try {
-      await WindowStateController.instance
-          .captureAndSave()
-          .timeout(const Duration(milliseconds: 500));
+      await WindowStateController.instance.captureAndSave().timeout(
+        const Duration(milliseconds: 500),
+      );
     } catch (_) {}
 
     // Graceful Rust shutdown: release in-memory stores and caches
@@ -739,14 +721,16 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
           LogicalKeyboardKey.keyS,
           control: true,
           shift: true,
-        ): () => FileActions.doSaveAs(context),
+        ): () =>
+            FileActions.doSaveAs(context),
         const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
             openExportDialog(context, 0),
         const SingleActivator(
           LogicalKeyboardKey.keyE,
           control: true,
           shift: true,
-        ): () => openExportDialog(context, 1),
+        ): () =>
+            openExportDialog(context, 1),
         const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
             PrimeSearchBar.requestFocus(),
         const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () =>
@@ -784,8 +768,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
                   !ProjectState.instance.showStatsHud.value;
             }),
         const SingleActivator(LogicalKeyboardKey.home): () =>
-            _guardedText(
-                () => ProjectState.instance.resetActiveView()),
+            _guardedText(() => ProjectState.instance.resetActiveView()),
         const SingleActivator(LogicalKeyboardKey.slash, shift: true): () =>
             _guardedText(() => _toggleShortcutHelp()),
         const SingleActivator(LogicalKeyboardKey.slash, control: true): () =>
@@ -806,107 +789,105 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
           behavior: HitTestBehavior.translucent,
           onPointerDown: (_) => _scheduleFocusRestore(),
           child: DropTarget(
-      onDragEntered: (details) {
-        setState(() {
-          _dragging = true;
-        });
-      },
-      onDragExited: (details) {
-        setState(() {
-          _dragging = false;
-        });
-      },
-      onDragDone: (details) async {
-        setState(() {
-          _dragging = false;
-        });
-        if (details.files.isEmpty) return;
-        // All dropped files become tables under the active graph, as one
-        // undo step with a single summary snackbar (see FileActions).
-        await FileActions.importDataFiles(context, details.files);
-      },
-      child: Stack(
-        children: [
-          if (WindowStateController.instance.usesClientResizeEdges)
-            DragToResizeArea(
-              resizeEdgeSize: 6,
-              enableResizeEdges: _isMaximized ? const [] : null,
-              child: _buildMainScaffold(context),
-            )
-          else
-            _buildMainScaffold(context),
-          if (_dragging)
-            Positioned.fill(
-              child: ClipRect(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 16.0, sigmaY: 16.0),
-                  child: Container(
-                    color: Colors.black.withValues(alpha: 0.4),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(24.0),
-                            decoration: BoxDecoration(
-                              color: PrimeTheme.backgroundDark.withValues(
-                                alpha: 0.9,
-                              ),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: PrimeTheme.primaryAccent.withValues(
-                                  alpha: 0.8,
-                                ),
-                                width: 2,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: PrimeTheme.primaryAccent.withValues(
-                                    alpha: 0.4,
+            onDragEntered: (details) {
+              setState(() {
+                _dragging = true;
+              });
+            },
+            onDragExited: (details) {
+              setState(() {
+                _dragging = false;
+              });
+            },
+            onDragDone: (details) async {
+              setState(() {
+                _dragging = false;
+              });
+              if (details.files.isEmpty) return;
+              // All dropped files become tables under the active graph, as one
+              // undo step with a single summary snackbar (see FileActions).
+              await FileActions.importDataFiles(context, details.files);
+            },
+            child: Stack(
+              children: [
+                if (WindowStateController.instance.usesClientResizeEdges)
+                  DragToResizeArea(
+                    resizeEdgeSize: 6,
+                    enableResizeEdges: _isMaximized ? const [] : null,
+                    child: _buildMainScaffold(context),
+                  )
+                else
+                  _buildMainScaffold(context),
+                if (_dragging)
+                  Positioned.fill(
+                    child: ClipRect(
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 16.0, sigmaY: 16.0),
+                        child: Container(
+                          color: Colors.black.withValues(alpha: 0.4),
+                          child: Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(24.0),
+                                  decoration: BoxDecoration(
+                                    color: PrimeTheme.backgroundDark.withValues(
+                                      alpha: 0.9,
+                                    ),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: PrimeTheme.primaryAccent
+                                          .withValues(alpha: 0.8),
+                                      width: 2,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: PrimeTheme.primaryAccent
+                                            .withValues(alpha: 0.4),
+                                        blurRadius: 30,
+                                        spreadRadius: 10,
+                                      ),
+                                    ],
                                   ),
-                                  blurRadius: 30,
-                                  spreadRadius: 10,
+                                  child: Icon(
+                                    Icons.file_present_rounded,
+                                    size: 56,
+                                    color: PrimeTheme.primaryAccent,
+                                  ),
+                                ),
+                                const SizedBox(height: 24),
+                                Text(
+                                  "drop the file here",
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.bold,
+                                    color: PrimeTheme.textPrimary,
+                                    letterSpacing: 0.5,
+                                    decoration: TextDecoration.none,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  "CSV or TXT format datasets",
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    color: PrimeTheme.textSecondary.withValues(
+                                      alpha: 0.8,
+                                    ),
+                                    decoration: TextDecoration.none,
+                                  ),
                                 ),
                               ],
                             ),
-                            child: Icon(
-                              Icons.file_present_rounded,
-                              size: 56,
-                              color: PrimeTheme.primaryAccent,
-                            ),
                           ),
-                          const SizedBox(height: 24),
-                          Text(
-                            "drop the file here",
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.bold,
-                              color: PrimeTheme.textPrimary,
-                              letterSpacing: 0.5,
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            "CSV or TXT format datasets",
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: PrimeTheme.textSecondary.withValues(
-                                alpha: 0.8,
-                              ),
-                              decoration: TextDecoration.none,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
+              ],
             ),
-        ],
-      ),
-        ),
+          ),
         ),
       ),
     );
@@ -917,9 +898,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
       backgroundColor: PrimeTheme.backgroundDark,
       drawer: Drawer(
         shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.horizontal(
-            right: Radius.circular(16),
-          ),
+          borderRadius: BorderRadius.horizontal(right: Radius.circular(16)),
         ),
         backgroundColor: PrimeTheme.panelBackground,
         child: ListView(
@@ -946,11 +925,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
                 ),
               ),
             ),
-            Divider(
-              height: 1,
-              thickness: 1,
-              color: PrimeTheme.borderSide,
-            ),
+            Divider(height: 1, thickness: 1, color: PrimeTheme.borderSide),
             const SizedBox(height: 8),
             ListTile(
               leading: Icon(
@@ -960,10 +935,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'New project',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
@@ -978,10 +950,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'Open project',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
@@ -996,10 +965,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'Import Data…',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
@@ -1014,10 +980,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'Save',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
@@ -1032,21 +995,14 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'Save as...',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
                 FileActions.doSaveAs(context);
               },
             ),
-            Divider(
-              height: 16,
-              thickness: 1,
-              color: PrimeTheme.borderSide,
-            ),
+            Divider(height: 16, thickness: 1, color: PrimeTheme.borderSide),
             ListTile(
               leading: Icon(
                 Icons.image_outlined,
@@ -1055,10 +1011,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'Export Figure…',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
@@ -1073,21 +1026,14 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'Export Data…',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
                 openExportDialog(context, 1);
               },
             ),
-            Divider(
-              height: 16,
-              thickness: 1,
-              color: PrimeTheme.borderSide,
-            ),
+            Divider(height: 16, thickness: 1, color: PrimeTheme.borderSide),
             ListTile(
               leading: Icon(
                 Icons.settings,
@@ -1096,10 +1042,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'Settings',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
@@ -1117,10 +1060,7 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
               ),
               title: Text(
                 'About',
-                style: TextStyle(
-                  color: PrimeTheme.textPrimary,
-                  fontSize: 13,
-                ),
+                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 13),
               ),
               onTap: () {
                 Navigator.pop(context);
@@ -1163,7 +1103,14 @@ class _MainLayoutState extends State<MainLayout> with WindowListener {
 }
 
 /// Actions for the Project Explorer "Add Item" popup menu.
-enum _ExplorerAction { addGraph, addTable, addFunction, addFolder }
+enum _ExplorerAction {
+  addGraph,
+  addBarChart,
+  addPieChart,
+  addTable,
+  addFunction,
+  addFolder,
+}
 
 /// Non-modal keyboard shortcut reference (toggles with ? / Ctrl+/,
 /// dismisses on any key or click-away).
