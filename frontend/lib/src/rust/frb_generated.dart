@@ -2931,8 +2931,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TableProperties dco_decode_table_properties(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 18)
-      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
     return TableProperties(
       legendDisplayName: dco_decode_String(arr[0]),
       lineStyle: dco_decode_String(arr[1]),
@@ -2948,10 +2948,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       errorBarColor: dco_decode_opt_String(arr[11]),
       seriesType: dco_decode_String(arr[12]),
       barBorderColor: dco_decode_opt_String(arr[13]),
-      fillArea: dco_decode_bool(arr[14]),
-      fillOpacity: dco_decode_f_64(arr[15]),
-      fillColor: dco_decode_opt_String(arr[16]),
-      sliceColors: dco_decode_list_String(arr[17]),
+      barFillOpacity: dco_decode_f_64(arr[14]),
+      fillArea: dco_decode_bool(arr[15]),
+      fillOpacity: dco_decode_f_64(arr[16]),
+      fillColor: dco_decode_opt_String(arr[17]),
+      sliceColors: dco_decode_list_String(arr[18]),
     );
   }
 
@@ -3514,6 +3515,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_errorBarColor = sse_decode_opt_String(deserializer);
     var var_seriesType = sse_decode_String(deserializer);
     var var_barBorderColor = sse_decode_opt_String(deserializer);
+    var var_barFillOpacity = sse_decode_f_64(deserializer);
     var var_fillArea = sse_decode_bool(deserializer);
     var var_fillOpacity = sse_decode_f_64(deserializer);
     var var_fillColor = sse_decode_opt_String(deserializer);
@@ -3533,6 +3535,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       errorBarColor: var_errorBarColor,
       seriesType: var_seriesType,
       barBorderColor: var_barBorderColor,
+      barFillOpacity: var_barFillOpacity,
       fillArea: var_fillArea,
       fillOpacity: var_fillOpacity,
       fillColor: var_fillColor,
@@ -4009,6 +4012,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.errorBarColor, serializer);
     sse_encode_String(self.seriesType, serializer);
     sse_encode_opt_String(self.barBorderColor, serializer);
+    sse_encode_f_64(self.barFillOpacity, serializer);
     sse_encode_bool(self.fillArea, serializer);
     sse_encode_f_64(self.fillOpacity, serializer);
     sse_encode_opt_String(self.fillColor, serializer);

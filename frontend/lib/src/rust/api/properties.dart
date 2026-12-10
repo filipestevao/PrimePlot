@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clear_all_property_stores`, `default_bar_border_width`, `default_bar_mode`, `default_bar_orientation`, `default_bar_width`, `default_chart_type`, `default_fill_opacity`, `default_function_color`, `default_function_xmax`, `default_function_xmin`, `default_legend_font_size`, `default_legend_name`, `default_legend_opacity`, `default_legend_show_border`, `default_line_style`, `default_line_thickness`, `default_marker_size`, `default_num_samples`, `default_number_notation`, `default_pie_donut_ratio`, `default_pie_label_mode`, `default_pie_palette`, `default_pie_show_outline`, `default_pie_start_angle`, `default_scientific_threshold`, `default_series_type`, `default_show_error_bars`, `default_tick_font_size`, `default_title_font_size`, `default_title_padding`, `get_folder_store`, `get_function_store`, `get_graph_store`, `get_shape_store`, `get_table_store`, `migrate_legacy_color_defaults`, `restore_folder_props`, `restore_function_props`, `restore_graph_props`, `restore_shape_props`, `restore_single_folder`, `restore_single_function`, `restore_single_graph`, `restore_single_shape`, `restore_single_table`, `restore_table_props`, `snapshot_folder_props`, `snapshot_function_props`, `snapshot_graph_props`, `snapshot_shape_props`, `snapshot_table_props`
+// These functions are ignored because they are not marked as `pub`: `clear_all_property_stores`, `default_bar_border_width`, `default_bar_fill_opacity`, `default_bar_mode`, `default_bar_orientation`, `default_bar_width`, `default_chart_type`, `default_fill_opacity`, `default_function_color`, `default_function_xmax`, `default_function_xmin`, `default_legend_font_size`, `default_legend_name`, `default_legend_opacity`, `default_legend_show_border`, `default_line_style`, `default_line_thickness`, `default_marker_size`, `default_num_samples`, `default_number_notation`, `default_pie_donut_ratio`, `default_pie_label_mode`, `default_pie_palette`, `default_pie_show_outline`, `default_pie_start_angle`, `default_scientific_threshold`, `default_series_type`, `default_show_error_bars`, `default_tick_font_size`, `default_title_font_size`, `default_title_padding`, `get_folder_store`, `get_function_store`, `get_graph_store`, `get_shape_store`, `get_table_store`, `migrate_legacy_color_defaults`, `restore_folder_props`, `restore_function_props`, `restore_graph_props`, `restore_shape_props`, `restore_single_folder`, `restore_single_function`, `restore_single_graph`, `restore_single_shape`, `restore_single_table`, `restore_table_props`, `snapshot_folder_props`, `snapshot_function_props`, `snapshot_graph_props`, `snapshot_shape_props`, `snapshot_table_props`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 FolderProperties getFolderProperties({required String nodeId}) =>
@@ -499,6 +499,9 @@ class TableProperties {
   /// Bar outline color. `None` = axis/contrasting stroke.
   final String? barBorderColor;
 
+  /// Bar fill opacity (`0.05..=1.0`).
+  final double barFillOpacity;
+
   /// Shade the area beneath a Line/XY curve.
   final bool fillArea;
 
@@ -526,6 +529,7 @@ class TableProperties {
     this.errorBarColor,
     required this.seriesType,
     this.barBorderColor,
+    required this.barFillOpacity,
     required this.fillArea,
     required this.fillOpacity,
     this.fillColor,
@@ -551,6 +555,7 @@ class TableProperties {
       errorBarColor.hashCode ^
       seriesType.hashCode ^
       barBorderColor.hashCode ^
+      barFillOpacity.hashCode ^
       fillArea.hashCode ^
       fillOpacity.hashCode ^
       fillColor.hashCode ^
@@ -575,6 +580,7 @@ class TableProperties {
           errorBarColor == other.errorBarColor &&
           seriesType == other.seriesType &&
           barBorderColor == other.barBorderColor &&
+          barFillOpacity == other.barFillOpacity &&
           fillArea == other.fillArea &&
           fillOpacity == other.fillOpacity &&
           fillColor == other.fillColor &&

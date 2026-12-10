@@ -195,6 +195,7 @@ extension TablePropertiesExt on TableProperties {
     String? Function()? errorBarColor,
     String? seriesType,
     String? Function()? barBorderColor,
+    double? barFillOpacity,
     bool? fillArea,
     double? fillOpacity,
     String? Function()? fillColor,
@@ -219,6 +220,7 @@ extension TablePropertiesExt on TableProperties {
       barBorderColor: barBorderColor != null
           ? barBorderColor()
           : this.barBorderColor,
+      barFillOpacity: barFillOpacity ?? this.barFillOpacity,
       fillArea: fillArea ?? this.fillArea,
       fillOpacity: fillOpacity ?? this.fillOpacity,
       fillColor: fillColor != null ? fillColor() : this.fillColor,

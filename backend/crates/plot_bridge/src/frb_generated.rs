@@ -3097,6 +3097,7 @@ impl SseDecode for crate::api::properties::TableProperties {
         let mut var_errorBarColor = <Option<String>>::sse_decode(deserializer);
         let mut var_seriesType = <String>::sse_decode(deserializer);
         let mut var_barBorderColor = <Option<String>>::sse_decode(deserializer);
+        let mut var_barFillOpacity = <f64>::sse_decode(deserializer);
         let mut var_fillArea = <bool>::sse_decode(deserializer);
         let mut var_fillOpacity = <f64>::sse_decode(deserializer);
         let mut var_fillColor = <Option<String>>::sse_decode(deserializer);
@@ -3116,6 +3117,7 @@ impl SseDecode for crate::api::properties::TableProperties {
             error_bar_color: var_errorBarColor,
             series_type: var_seriesType,
             bar_border_color: var_barBorderColor,
+            bar_fill_opacity: var_barFillOpacity,
             fill_area: var_fillArea,
             fill_opacity: var_fillOpacity,
             fill_color: var_fillColor,
@@ -3710,6 +3712,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::properties::TableProperties {
             self.error_bar_color.into_into_dart().into_dart(),
             self.series_type.into_into_dart().into_dart(),
             self.bar_border_color.into_into_dart().into_dart(),
+            self.bar_fill_opacity.into_into_dart().into_dart(),
             self.fill_area.into_into_dart().into_dart(),
             self.fill_opacity.into_into_dart().into_dart(),
             self.fill_color.into_into_dart().into_dart(),
@@ -4116,6 +4119,7 @@ impl SseEncode for crate::api::properties::TableProperties {
         <Option<String>>::sse_encode(self.error_bar_color, serializer);
         <String>::sse_encode(self.series_type, serializer);
         <Option<String>>::sse_encode(self.bar_border_color, serializer);
+        <f64>::sse_encode(self.bar_fill_opacity, serializer);
         <bool>::sse_encode(self.fill_area, serializer);
         <f64>::sse_encode(self.fill_opacity, serializer);
         <Option<String>>::sse_encode(self.fill_color, serializer);

@@ -3029,6 +3029,52 @@ class _TableInspector extends StatelessWidget {
           ),
         ),
         PropertyRow(
+          label: 'Opacity',
+          child: Row(
+            children: [
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 2,
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 5,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 10,
+                    ),
+                    activeTrackColor: PrimeTheme.primaryAccent,
+                    inactiveTrackColor: PrimeTheme.borderSide,
+                    thumbColor: Colors.white,
+                  ),
+                  child: Slider(
+                    value: props.barFillOpacity.clamp(0.05, 1.0),
+                    min: 0.05,
+                    max: 1.0,
+                    onChanged: (val) {
+                      ProjectState.instance.updateTableProperties(
+                        nodeId,
+                        props.copyWith(barFillOpacity: val),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 38,
+                child: Text(
+                  '${(props.barFillOpacity * 100).round()}%',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: PrimeTheme.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        PropertyRow(
           label: 'Border Color',
           child: _ThemeColorRow(
             value: props.barBorderColor,

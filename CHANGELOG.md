@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 - First-class Text columns with editable categorical labels, numeric ↔ text role conversion, clipboard auto-detection, and round-trip support in `.primeplot` projects and CSV/TSV exports.
-- Bar charts with vertical and horizontal orientations plus Grouped, Stacked, and 100% Stacked layouts. Bar series support orientation-matched X/Y error bars, value labels, configurable width and outlines, and can be mixed with XY curves, area fills, and Functions on the same graph.
+- Bar charts with vertical and horizontal orientations plus Grouped, Stacked, and 100% Stacked layouts. Bar series support orientation-matched X/Y error bars, value labels, configurable width, outlines, and fill opacity (80% by default), and can be mixed with XY curves, area fills, and Functions on the same graph.
 - Area fill for Table series and Functions, with configurable color and opacity.
 - Pie and Donut charts with a dedicated graph type, five label modes, adjustable start angle and donut cutout, slice outlines, built-in and custom palettes, per-slice color overrides, category legends, and hover highlighting.
 - Chart Type selector plus contextual inspectors for XY, Bar, Pie, Table, and Function properties.
@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - PNG export ignores the current selection so exported figures always render all series at full opacity.
 - Pie graphs refresh immediately after slice color edits, including saved and reopened projects.
+- Mixed Bar/XY graphs now follow Graph child order for both the legend and paint layering, so area fills and bars cover each other according to their node position.
 
 ## [0.2.3] - 2026-12-05
 

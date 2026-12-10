@@ -226,6 +226,10 @@ fn default_fill_opacity() -> f64 {
     0.25
 }
 
+fn default_bar_fill_opacity() -> f64 {
+    0.8
+}
+
 impl Default for GraphProperties {
     fn default() -> Self {
         Self {
@@ -333,6 +337,9 @@ pub struct TableProperties {
     /// Bar outline color. `None` = axis/contrasting stroke.
     #[serde(default)]
     pub bar_border_color: Option<String>,
+    /// Bar fill opacity (`0.05..=1.0`).
+    #[serde(default = "default_bar_fill_opacity")]
+    pub bar_fill_opacity: f64,
     /// Shade the area beneath a Line/XY curve.
     #[serde(default)]
     pub fill_area: bool,
@@ -364,6 +371,7 @@ impl Default for TableProperties {
             error_bar_color: None,
             series_type: default_series_type(),
             bar_border_color: None,
+            bar_fill_opacity: default_bar_fill_opacity(),
             fill_area: false,
             fill_opacity: default_fill_opacity(),
             fill_color: None,
@@ -884,6 +892,7 @@ mod tests {
         .unwrap();
         assert_eq!(table.series_type, "Auto");
         assert_eq!(table.bar_border_color, None);
+        assert_eq!(table.bar_fill_opacity, 0.8);
         assert!(!table.fill_area);
         assert_eq!(table.fill_opacity, 0.25);
         assert_eq!(table.fill_color, None);
@@ -902,6 +911,7 @@ mod tests {
         assert_eq!(fresh.pie_palette, "Tab10");
         let fresh = TableProperties::default();
         assert_eq!(fresh.series_type, "Auto");
+        assert_eq!(fresh.bar_fill_opacity, 0.8);
         assert_eq!(fresh.fill_opacity, 0.25);
         assert!(fresh.slice_colors.is_empty());
         let fresh = FunctionProperties::default();

@@ -229,6 +229,7 @@ class _BarSeries {
     required this.colorHex,
     required this.borderColorHex,
     required this.borderWidth,
+    required this.fillOpacity,
     required this.showValues,
     required this.showErrors,
     required this.errorColorHex,
@@ -247,9 +248,20 @@ class _BarSeries {
   final String colorHex;
   final String? borderColorHex;
   final double borderWidth;
+  final double fillOpacity;
   final bool showValues;
   final bool showErrors;
   final String? errorColorHex;
+}
+
+/// One canvas series in Graph child order. Bars and XY/Function curves share
+/// a single back-to-front paint and legend sequence.
+class _PlotSeriesRef {
+  const _PlotSeriesRef.line(this.index) : isBar = false;
+  const _PlotSeriesRef.bar(this.index) : isBar = true;
+
+  final int index;
+  final bool isBar;
 }
 
 /// One stacked/grouped bar segment in value-axis units.
@@ -544,6 +556,7 @@ class PlotCanvas extends StatelessWidget {
 
                     final tableIds = <String>[];
                     final barSeries = <_BarSeries>[];
+                    final paintOrder = <_PlotSeriesRef>[];
                     final barOrientation = parseBarOrientation(
                       graphProps?.barOrientation,
                     );
@@ -582,6 +595,7 @@ class PlotCanvas extends StatelessWidget {
                             errorBarColor: null,
                             seriesType: 'Auto',
                             barBorderColor: null,
+                            barFillOpacity: 0.8,
                             fillArea: false,
                             fillOpacity: 0.25,
                             fillColor: null,
@@ -626,10 +640,14 @@ class PlotCanvas extends StatelessWidget {
                                 colorHex: props.lineColor,
                                 borderColorHex: props.barBorderColor,
                                 borderWidth: barBorderWidth,
+                                fillOpacity: props.barFillOpacity,
                                 showValues: barShowValues,
                                 showErrors: props.showErrorBars,
                                 errorColorHex: props.errorBarColor,
                               ),
+                            );
+                            paintOrder.add(
+                              _PlotSeriesRef.bar(barSeries.length - 1),
                             );
                           }
                           continue;
@@ -642,6 +660,7 @@ class PlotCanvas extends StatelessWidget {
                         tableNames.add(table.name);
                         tableIds.add(ref.id);
                         tableProps.add(props);
+                        paintOrder.add(_PlotSeriesRef.line(seriesX.length - 1));
                       } else {
                         final fn = plotNode == null
                             ? null
@@ -686,6 +705,7 @@ class PlotCanvas extends StatelessWidget {
                             errorBarColor: null,
                             seriesType: 'Auto',
                             barBorderColor: null,
+                            barFillOpacity: 0.8,
                             fillArea: fprops.fillArea,
                             fillOpacity: fprops.fillOpacity,
                             fillColor: fprops.fillColor,
@@ -693,6 +713,7 @@ class PlotCanvas extends StatelessWidget {
                           ),
                         );
                         tableNames.add(fn?.name ?? 'Series');
+                        paintOrder.add(_PlotSeriesRef.line(seriesX.length - 1));
                       }
                     }
 
@@ -733,19 +754,28 @@ class PlotCanvas extends StatelessWidget {
                     final hasLatexLabels =
                         latexFields.contains('xLabel') ||
                         latexFields.contains('yLabel');
-                    final legendNames = <String>[
-                      for (var i = 0; i < tableProps.length; i++)
-                        if (_legendSeriesVisible(i, seriesX, tableProps[i]))
-                          _legendSeriesName(
-                            i,
-                            tableProps[i],
-                            tableNames,
-                            tableIds,
-                            latexFields,
-                          ),
-                      for (final bar in barSeries)
-                        if (bar.values.any((value) => value.isFinite)) bar.name,
-                    ];
+                    final legendNames = <String>[];
+                    for (final ref in paintOrder) {
+                      if (ref.isBar) {
+                        final bar = barSeries[ref.index];
+                        if (bar.values.any((value) => value.isFinite)) {
+                          legendNames.add(bar.name);
+                        }
+                      } else {
+                        final i = ref.index;
+                        if (_legendSeriesVisible(i, seriesX, tableProps[i])) {
+                          legendNames.add(
+                            _legendSeriesName(
+                              i,
+                              tableProps[i],
+                              tableNames,
+                              tableIds,
+                              latexFields,
+                            ),
+                          );
+                        }
+                      }
+                    }
                     final legendReserved = _legendReservedRight(
                       graphProps,
                       legendNames,
@@ -791,6 +821,7 @@ class PlotCanvas extends StatelessWidget {
                                   legendReservedRight: legendReserved,
                                   barSeries: barSeries,
                                   barBounds: barBounds,
+                                  paintOrder: paintOrder,
                                 ),
                                 child: Container(),
                               ),
@@ -822,6 +853,7 @@ class PlotCanvas extends StatelessWidget {
                           legendReservedRight: legendReserved,
                           barSeries: barSeries,
                           barBounds: barBounds,
+                          paintOrder: paintOrder,
                         ),
                         child: Container(),
                       );
@@ -1287,6 +1319,9 @@ class _MultiSeriesPlotPainter extends CustomPainter {
   final List<_BarSeries> barSeries;
   final BarBounds? barBounds;
 
+  /// Mixed Bar/XY series in Graph child order. First item paints last (top).
+  final List<_PlotSeriesRef> paintOrder;
+
   _MultiSeriesPlotPainter({
     required this.xSeries,
     required this.ySeries,
@@ -1303,6 +1338,7 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     this.legendReservedRight = 0.0,
     this.barSeries = const [],
     this.barBounds,
+    this.paintOrder = const [],
   });
 
   @override
@@ -1757,48 +1793,85 @@ class _MultiSeriesPlotPainter extends CustomPainter {
       Rect.fromLTWH(marginLeft, marginTop, plotWidth, plotHeight),
     );
 
-    // Paint back-to-front: the last Graph child is drawn first, so the
-    // first child ends up on top. Area fills sit behind bars, which sit
-    // behind line strokes, error bars and markers.
+    // Paint back-to-front by Graph child order: the last child is drawn
+    // first, so the first child ends up on top. A mixed chart's area fill,
+    // bars, lines, error bars, and markers therefore keep their node order.
     final plotBottom = marginTop + plotHeight;
     final fillBaseline = yScale == PlotAxisScale.log
         ? plotBottom
         : (screenYForRaw(0.0) ?? plotBottom).clamp(marginTop, plotBottom);
-
-    // 1) Area fills (Table curves and bridged Functions).
-    for (var s = xSeries.length - 1; s >= 0; s--) {
-      if (s >= tableProps.length) continue;
-      final props = tableProps[s];
-      if (!props.fillArea) continue;
-      final xs = xSeries[s];
-      final ys = ySeries[s];
-      if (xs.isEmpty || ys.isEmpty) continue;
-      final seriesId = s < tableIds.length ? tableIds[s] : null;
-      final dimmed = selectedSeriesId != null && seriesId != selectedSeriesId;
-      _drawAreaFill(
-        canvas,
-        xs,
-        ys,
-        props,
-        mapToScreen,
-        baselineY: fillBaseline,
-        dimmed: dimmed,
-      );
+    final plotRect = Rect.fromLTWH(
+      marginLeft,
+      marginTop,
+      plotWidth,
+      plotHeight,
+    );
+    final barValueScale = barBounds?.orientation == BarOrientation.horizontal
+        ? xScale
+        : yScale;
+    final barSegments = barBounds == null
+        ? null
+        : _computeBarSegments(bounds: barBounds!, valueScale: barValueScale);
+    final plotOrder = paintOrder.isNotEmpty
+        ? paintOrder
+        : <_PlotSeriesRef>[
+            for (var s = 0; s < xSeries.length; s++) _PlotSeriesRef.line(s),
+            for (var b = 0; b < barSeries.length; b++) _PlotSeriesRef.bar(b),
+          ];
+    // XY-only charts keep their existing layering: all area fills sit below
+    // every stroke. Mixed Bar/XY charts paint each child in tree order.
+    final barFree = barSeries.isEmpty;
+    if (barFree) {
+      for (final ref in plotOrder.reversed) {
+        if (ref.isBar) continue;
+        final s = ref.index;
+        if (s >= xSeries.length || s >= tableProps.length) continue;
+        final props = tableProps[s];
+        if (!props.fillArea) continue;
+        final xs = xSeries[s];
+        final ys = ySeries[s];
+        if (xs.isEmpty || ys.isEmpty) continue;
+        final seriesId = s < tableIds.length ? tableIds[s] : null;
+        final dimmed = selectedSeriesId != null && seriesId != selectedSeriesId;
+        _drawAreaFill(
+          canvas,
+          xs,
+          ys,
+          props,
+          mapToScreen,
+          baselineY: fillBaseline,
+          dimmed: dimmed,
+        );
+      }
     }
 
-    // 2) Bars (tree order inside the layer).
-    if (barBounds != null) {
+    var pendingBars = <int>{};
+    void flushBars() {
+      if (pendingBars.isEmpty || barSegments == null) {
+        pendingBars = <int>{};
+        return;
+      }
       _drawBars(
         canvas,
         screenXForRaw: screenXForRaw,
         screenYForRaw: screenYForRaw,
-        valueScale: yScale,
-        plotRect: Rect.fromLTWH(marginLeft, marginTop, plotWidth, plotHeight),
+        valueScale: barValueScale,
+        plotRect: plotRect,
+        segments: barSegments,
+        onlySeries: pendingBars,
       );
+      pendingBars = <int>{};
     }
 
-    // 3) Line strokes, error bars and markers, back-to-front.
-    for (var s = xSeries.length - 1; s >= 0; s--) {
+    for (final ref in plotOrder.reversed) {
+      if (ref.isBar) {
+        pendingBars.add(ref.index);
+        continue;
+      }
+      flushBars();
+
+      final s = ref.index;
+      if (s >= xSeries.length) continue;
       final xs = xSeries[s];
       final ys = ySeries[s];
       if (xs.isEmpty || ys.isEmpty) continue;
@@ -1808,6 +1881,19 @@ class _MultiSeriesPlotPainter extends CustomPainter {
       // draws prominently; the previewed siblings recede to 45% alpha.
       final seriesId = s < tableIds.length ? tableIds[s] : null;
       final dimmed = selectedSeriesId != null && seriesId != selectedSeriesId;
+
+      if (!barFree && (props?.fillArea ?? false)) {
+        _drawAreaFill(
+          canvas,
+          xs,
+          ys,
+          props!,
+          mapToScreen,
+          baselineY: fillBaseline,
+          dimmed: dimmed,
+        );
+      }
+
       final lineColor = props != null
           ? _parseColor(props.lineColor, const Color(0xFF1F77B4))
           : const Color(0xFF1F77B4);
@@ -1881,6 +1967,7 @@ class _MultiSeriesPlotPainter extends CustomPainter {
         }
       }
     }
+    flushBars();
 
     canvas.restore();
 
@@ -1934,28 +2021,16 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     flush();
   }
 
-  /// Paints Grouped / Stacked / Stacked100 bars for both orientations.
-  void _drawBars(
-    Canvas canvas, {
-    required double? Function(double raw) screenXForRaw,
-    required double? Function(double raw) screenYForRaw,
+  /// Segment extents in forward series order, so stacking and 100%
+  /// normalization are independent of the back-to-front paint order.
+  List<List<_BarSegment?>> _computeBarSegments({
+    required BarBounds bounds,
     required PlotAxisScale valueScale,
-    required Rect plotRect,
   }) {
-    final bounds = barBounds;
-    if (bounds == null || barSeries.isEmpty) return;
-
-    final vertical = bounds.orientation == BarOrientation.vertical;
-    final mode = bounds.mode;
     final rowCount = bounds.centers.length;
     final seriesCount = barSeries.length;
+    final mode = bounds.mode;
     final logValue = valueScale == PlotAxisScale.log;
-    final labelColor = _chartLabelColor(graphProps);
-    final valueFontSize = (axisTickSize(graphProps) * 0.85).clamp(8.0, 18.0);
-    final percent = mode == BarGroupMode.stacked100;
-
-    // Segment extents in forward series order, so stacking and 100%
-    // normalization are independent of the back-to-front paint order.
     final segments = List.generate(
       seriesCount,
       (_) => List<_BarSegment?>.filled(rowCount, null),
@@ -2023,13 +2098,42 @@ class _MultiSeriesPlotPainter extends CustomPainter {
       }
     }
 
+    return segments;
+  }
+
+  /// Paints Grouped / Stacked / Stacked100 bars for both orientations.
+  void _drawBars(
+    Canvas canvas, {
+    required double? Function(double raw) screenXForRaw,
+    required double? Function(double raw) screenYForRaw,
+    required PlotAxisScale valueScale,
+    required Rect plotRect,
+    List<List<_BarSegment?>>? segments,
+    Set<int>? onlySeries,
+  }) {
+    final bounds = barBounds;
+    if (bounds == null || barSeries.isEmpty) return;
+
+    final vertical = bounds.orientation == BarOrientation.vertical;
+    final mode = bounds.mode;
+    final rowCount = bounds.centers.length;
+    final seriesCount = barSeries.length;
+    final labelColor = _chartLabelColor(graphProps);
+    final valueFontSize = (axisTickSize(graphProps) * 0.85).clamp(8.0, 18.0);
+    final percent = mode == BarGroupMode.stacked100;
+    final barSegments =
+        segments ?? _computeBarSegments(bounds: bounds, valueScale: valueScale);
+
     for (var s = seriesCount - 1; s >= 0; s--) {
+      if (onlySeries != null && !onlySeries.contains(s)) continue;
       final series = barSeries[s];
       final dimmed =
           selectedSeriesId != null && series.tableId != selectedSeriesId;
       final color = _parseColor(series.colorHex, const Color(0xFF1F77B4));
+      final fillAlpha =
+          series.fillOpacity.clamp(0.05, 1.0) * (dimmed ? 0.45 : 1.0);
       final fillPaint = Paint()
-        ..color = dimmed ? color.withValues(alpha: 0.45) : color
+        ..color = color.withValues(alpha: fillAlpha)
         ..style = PaintingStyle.fill
         ..isAntiAlias = true;
       final borderColor = series.borderColorHex != null
@@ -2042,7 +2146,7 @@ class _MultiSeriesPlotPainter extends CustomPainter {
         ..isAntiAlias = true;
 
       for (var i = 0; i < rowCount; i++) {
-        final segment = segments[s][i];
+        final segment = barSegments[s][i];
         if (segment == null) continue;
         final center = bounds.centers[i];
         if (!center.isFinite) continue;
@@ -2374,7 +2478,40 @@ class _MultiSeriesPlotPainter extends CustomPainter {
     if (!(graphProps?.showLegend ?? true)) return;
 
     final entries = <_LegendEntry>[];
-    for (var i = 0; i < tableProps.length; i++) {
+    final order = paintOrder.isNotEmpty
+        ? paintOrder
+        : <_PlotSeriesRef>[
+            for (var s = 0; s < tableProps.length; s++) _PlotSeriesRef.line(s),
+            for (var b = 0; b < barSeries.length; b++) _PlotSeriesRef.bar(b),
+          ];
+    for (final ref in order) {
+      if (ref.isBar) {
+        if (ref.index >= barSeries.length) continue;
+        final bar = barSeries[ref.index];
+        if (!bar.values.any((value) => value.isFinite)) continue;
+        final color = _parseColor(bar.colorHex, const Color(0xFF1F77B4));
+        entries.add(
+          _LegendEntry(
+            name: bar.name,
+            lineColor: color,
+            markerColor: color,
+            lineStyle: 'Full',
+            markerType: 'None',
+            showLine: false,
+            showMarker: false,
+            isBar: true,
+            barOpacity: bar.fillOpacity,
+            barBorderColor: bar.borderColorHex != null
+                ? _parseColor(bar.borderColorHex!, color)
+                : color,
+            barBorderWidth: bar.borderWidth,
+          ),
+        );
+        continue;
+      }
+
+      final i = ref.index;
+      if (i >= tableProps.length) continue;
       if (!_legendSeriesVisible(i, xSeries, tableProps[i])) continue;
       final props = tableProps[i];
       entries.add(
@@ -2394,26 +2531,6 @@ class _MultiSeriesPlotPainter extends CustomPainter {
                 )
               : _parseColor(props.lineColor, const Color(0xFF1F77B4)),
           areaOpacity: props.fillOpacity,
-        ),
-      );
-    }
-    for (final bar in barSeries) {
-      if (!bar.values.any((value) => value.isFinite)) continue;
-      final color = _parseColor(bar.colorHex, const Color(0xFF1F77B4));
-      entries.add(
-        _LegendEntry(
-          name: bar.name,
-          lineColor: color,
-          markerColor: color,
-          lineStyle: 'Full',
-          markerType: 'None',
-          showLine: false,
-          showMarker: false,
-          isBar: true,
-          barBorderColor: bar.borderColorHex != null
-              ? _parseColor(bar.borderColorHex!, color)
-              : color,
-          barBorderWidth: bar.borderWidth,
         ),
       );
     }
@@ -2530,7 +2647,9 @@ class _MultiSeriesPlotPainter extends CustomPainter {
         canvas.drawRect(
           barRect,
           Paint()
-            ..color = entry.lineColor
+            ..color = entry.lineColor.withValues(
+              alpha: entry.barOpacity.clamp(0.05, 1.0),
+            )
             ..isAntiAlias = true,
         );
         if (entry.barBorderWidth > 0) {
@@ -2667,6 +2786,7 @@ class _MultiSeriesPlotPainter extends CustomPainter {
           bar.colorHex != old.colorHex ||
           bar.borderColorHex != old.borderColorHex ||
           bar.borderWidth != old.borderWidth ||
+          bar.fillOpacity != old.fillOpacity ||
           bar.showValues != old.showValues ||
           bar.showErrors != old.showErrors ||
           bar.errorColorHex != old.errorColorHex ||
@@ -2674,6 +2794,12 @@ class _MultiSeriesPlotPainter extends CustomPainter {
           !listEquals(bar.errors, old.errors)) {
         return true;
       }
+    }
+    if (paintOrder.length != oldDelegate.paintOrder.length) return true;
+    for (var i = 0; i < paintOrder.length; i++) {
+      final ref = paintOrder[i];
+      final old = oldDelegate.paintOrder[i];
+      if (ref.index != old.index || ref.isBar != old.isBar) return true;
     }
     return false;
   }
@@ -3221,6 +3347,7 @@ class _LegendEntry {
 
   /// Bar series: swatch is a filled rectangle instead of a line/marker.
   final bool isBar;
+  final double barOpacity;
   final Color barBorderColor;
   final double barBorderWidth;
 
@@ -3236,6 +3363,7 @@ class _LegendEntry {
     this.areaColor = const Color(0xFF1F77B4),
     this.areaOpacity = 0.25,
     this.isBar = false,
+    this.barOpacity = 0.8,
     this.barBorderColor = const Color(0xFF000000),
     this.barBorderWidth = 0.0,
   });

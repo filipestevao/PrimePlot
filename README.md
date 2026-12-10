@@ -1,5 +1,5 @@
 <h1>
-  <img src="frontend/assets/branding/logo-on-light.svg" alt="PrimePlot logo" width="35%">
+  <img src="frontend/assets/branding/logo-on-light.svg" alt="PrimePlot logo" width="40%">
 </h1>
 
 ![Status](https://img.shields.io/badge/status-alpha-orange)
@@ -27,7 +27,7 @@ PrimePlot is an open-source desktop application for scientific plotting. It is d
 - **Chart types** — Combine XY lines, scatter plots, and area fills with vertical or horizontal bar charts in Grouped, Stacked, or 100% Stacked layouts. Add orientation-matched error bars and value labels, overlay analytical functions, or create dedicated Pie and Donut charts with smart slice labels and category legends.
 - **Transforms** — Apply quick operations such as ln, log10, exp, sqrt, square, reciprocal, and normalize. Add or multiply by a scalar, evaluate custom expressions with a live preview, fill columns with linspace, and inspect live statistics.
 - **Plotting** — Plot multiple datasets and functions on one graph. Use linear, logarithmic, or square-root axes with smart major ticks and minor grid lines. Zoom at the cursor, box zoom, pan, autoscale on double-click, and read coordinates from the crosshair.
-- **Styling** — Choose a theme and palette, then fine-tune line styles, thickness, markers, marker sizes, area fill opacity, bar outlines, and pie slice colors. Customize legend position and appearance, LaTeX labels with Greek letters, subscripts, superscripts, and italic/upright control, axis labels, divisions, number formats, typography, frame, grid, and chart background.
+- **Styling** — Choose a theme and palette, then fine-tune line styles, thickness, markers, marker sizes, area fill opacity, bar fill opacity and outlines, and pie slice colors. Customize legend position and appearance, LaTeX labels with Greek letters, subscripts, superscripts, and italic/upright control, axis labels, divisions, number formats, typography, frame, grid, and chart background.
 - **Workflow** — Organize projects in a tree of folders, graphs, tables, and functions. Undo and redo changes, search nodes and commands, use keyboard shortcuts, and save everything in `.primeplot` project files.
 - **Export** — Export publication-ready PNG figures with configurable DPI and an optional transparent background, or export table data as CSV or TSV.
 
