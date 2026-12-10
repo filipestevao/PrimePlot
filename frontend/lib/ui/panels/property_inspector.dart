@@ -471,157 +471,155 @@ class _GraphInspector extends StatelessWidget {
 
         final chartType = normalizedChartType(props.chartType);
         final isPie = chartType == 'Pie';
-        final barLayout = chartType == 'Bar' || _graphHasBarSeries(nodeId);
-        final hasTextCategories = _graphHasTextColumns();
+        final showBarLayout = chartType == 'Bar' || _graphHasBarSeries(nodeId);
 
         return ListView(
           padding: const EdgeInsets.all(10.0),
           children: [
             _buildChartSection(context, props, chartType),
             if (isPie) _buildPieLayoutSection(context, props),
-            if (!isPie && barLayout) _buildBarLayoutSection(context, props),
+            if (!isPie && showBarLayout) _buildBarLayoutSection(context, props),
 
             // Section 1: Axes & Scales
-            if (!isPie)
-              if (barLayout)
-                _buildBarAxesSection(context, props, hasTextCategories)
-              else
-                PropertySection(
-                  title: 'Axes & Scales',
-                  icon: Icons.stacked_line_chart,
-                  commandNotifier: sectionCommands,
-                  children: [
-                    PropertyRow(
-                      label: 'X Range',
-                      child: _MinMaxPair(
-                        minField: PrimeNumberField(
-                          value: props.xMin,
-                          prefixText: 'Min: ',
-                          allowAuto: true,
-                          onChanged: (val) {
-                            ProjectState.instance.updateGraphProperties(
-                              nodeId,
-                              props.copyWith(xMin: () => val),
-                              isHomeUpdate: true,
-                            );
-                          },
-                        ),
-                        maxField: PrimeNumberField(
-                          value: props.xMax,
-                          prefixText: 'Max: ',
-                          allowAuto: true,
-                          onChanged: (val) {
-                            ProjectState.instance.updateGraphProperties(
-                              nodeId,
-                              props.copyWith(xMax: () => val),
-                              isHomeUpdate: true,
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    PropertyRow(
-                      label: 'X Visible',
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: PrimeSwitch(
-                          value: props.xVisible,
-                          onChanged: (val) {
-                            ProjectState.instance.updateGraphProperties(
-                              nodeId,
-                              props.copyWith(xVisible: val),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    PropertyRow(
-                      label: 'X Scale',
-                      child: PrimeSelect<String>(
-                        value: props.xScale,
-                        options: const {
-                          'Linear': 'Linear',
-                          'Log': 'Logarithmic (Log10)',
-                          'Sqrt': 'Square Root (√x)',
-                        },
+            if (chartType == 'Bar')
+              _buildBarAxesSection(props)
+            else if (!isPie)
+              PropertySection(
+                title: 'Axes & Scales',
+                icon: Icons.stacked_line_chart,
+                commandNotifier: sectionCommands,
+                children: [
+                  PropertyRow(
+                    label: 'X Range',
+                    child: _MinMaxPair(
+                      minField: PrimeNumberField(
+                        value: props.xMin,
+                        prefixText: 'Min: ',
+                        allowAuto: true,
                         onChanged: (val) {
                           ProjectState.instance.updateGraphProperties(
                             nodeId,
-                            props.copyWith(xScale: val),
+                            props.copyWith(xMin: () => val),
+                            isHomeUpdate: true,
+                          );
+                        },
+                      ),
+                      maxField: PrimeNumberField(
+                        value: props.xMax,
+                        prefixText: 'Max: ',
+                        allowAuto: true,
+                        onChanged: (val) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(xMax: () => val),
+                            isHomeUpdate: true,
                           );
                         },
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Divider(
-                      height: 1,
-                      thickness: 0.5,
-                      color: PrimeTheme.borderSide,
-                    ),
-                    const SizedBox(height: 6),
-                    PropertyRow(
-                      label: 'Y Range',
-                      child: _MinMaxPair(
-                        minField: PrimeNumberField(
-                          value: props.yMin,
-                          prefixText: 'Min: ',
-                          allowAuto: true,
-                          onChanged: (val) {
-                            ProjectState.instance.updateGraphProperties(
-                              nodeId,
-                              props.copyWith(yMin: () => val),
-                              isHomeUpdate: true,
-                            );
-                          },
-                        ),
-                        maxField: PrimeNumberField(
-                          value: props.yMax,
-                          prefixText: 'Max: ',
-                          allowAuto: true,
-                          onChanged: (val) {
-                            ProjectState.instance.updateGraphProperties(
-                              nodeId,
-                              props.copyWith(yMax: () => val),
-                              isHomeUpdate: true,
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    PropertyRow(
-                      label: 'Y Visible',
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: PrimeSwitch(
-                          value: props.yVisible,
-                          onChanged: (val) {
-                            ProjectState.instance.updateGraphProperties(
-                              nodeId,
-                              props.copyWith(yVisible: val),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    PropertyRow(
-                      label: 'Y Scale',
-                      child: PrimeSelect<String>(
-                        value: props.yScale,
-                        options: const {
-                          'Linear': 'Linear',
-                          'Log': 'Logarithmic (Log10)',
-                          'Sqrt': 'Square Root (√y)',
-                        },
+                  ),
+                  PropertyRow(
+                    label: 'X Visible',
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: PrimeSwitch(
+                        value: props.xVisible,
                         onChanged: (val) {
                           ProjectState.instance.updateGraphProperties(
                             nodeId,
-                            props.copyWith(yScale: val),
+                            props.copyWith(xVisible: val),
                           );
                         },
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  PropertyRow(
+                    label: 'X Scale',
+                    child: PrimeSelect<String>(
+                      value: props.xScale,
+                      options: const {
+                        'Linear': 'Linear',
+                        'Log': 'Logarithmic (Log10)',
+                        'Sqrt': 'Square Root (√x)',
+                      },
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(xScale: val),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Divider(
+                    height: 1,
+                    thickness: 0.5,
+                    color: PrimeTheme.borderSide,
+                  ),
+                  const SizedBox(height: 6),
+                  PropertyRow(
+                    label: 'Y Range',
+                    child: _MinMaxPair(
+                      minField: PrimeNumberField(
+                        value: props.yMin,
+                        prefixText: 'Min: ',
+                        allowAuto: true,
+                        onChanged: (val) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(yMin: () => val),
+                            isHomeUpdate: true,
+                          );
+                        },
+                      ),
+                      maxField: PrimeNumberField(
+                        value: props.yMax,
+                        prefixText: 'Max: ',
+                        allowAuto: true,
+                        onChanged: (val) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(yMax: () => val),
+                            isHomeUpdate: true,
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Y Visible',
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: PrimeSwitch(
+                        value: props.yVisible,
+                        onChanged: (val) {
+                          ProjectState.instance.updateGraphProperties(
+                            nodeId,
+                            props.copyWith(yVisible: val),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  PropertyRow(
+                    label: 'Y Scale',
+                    child: PrimeSelect<String>(
+                      value: props.yScale,
+                      options: const {
+                        'Linear': 'Linear',
+                        'Log': 'Logarithmic (Log10)',
+                        'Sqrt': 'Square Root (√y)',
+                      },
+                      onChanged: (val) {
+                        ProjectState.instance.updateGraphProperties(
+                          nodeId,
+                          props.copyWith(yScale: val),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
 
             if (isPie) _buildPieAppearanceSection(context, props),
 
@@ -1378,15 +1376,6 @@ class _GraphInspector extends StatelessWidget {
     return false;
   }
 
-  bool _graphHasTextColumns() {
-    for (final table in ProjectState.instance.activeTables.value) {
-      for (final col in table.columns) {
-        if (col.role == DTOColumnRole.text) return true;
-      }
-    }
-    return false;
-  }
-
   Widget _buildBarLayoutSection(BuildContext context, GraphProperties props) {
     final orientation = normalizedBarOrientation(props.barOrientation);
     final mode = normalizedBarMode(props.barMode);
@@ -1553,128 +1542,17 @@ class _GraphInspector extends StatelessWidget {
     );
   }
 
-  Widget _buildBarAxesSection(
-    BuildContext context,
-    GraphProperties props,
-    bool categorical,
-  ) {
+  Widget _buildBarAxesSection(GraphProperties props) {
     final horizontal =
         normalizedBarOrientation(props.barOrientation) == 'Horizontal';
     final percent = normalizedBarMode(props.barMode) == 'Stacked100';
-    final categoryVisible = horizontal ? props.yVisible : props.xVisible;
     final valueVisible = horizontal ? props.xVisible : props.yVisible;
-
-    Widget categoryVisibleRow() => PropertyRow(
-      label: 'Category Visible',
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: PrimeSwitch(
-          value: categoryVisible,
-          onChanged: (val) {
-            ProjectState.instance.updateGraphProperties(
-              nodeId,
-              props.copyWith(
-                xVisible: horizontal ? props.xVisible : val,
-                yVisible: horizontal ? val : props.yVisible,
-              ),
-            );
-          },
-        ),
-      ),
-    );
-
-    Widget valueVisibleRow() => PropertyRow(
-      label: 'Value Visible',
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: PrimeSwitch(
-          value: valueVisible,
-          onChanged: (val) {
-            ProjectState.instance.updateGraphProperties(
-              nodeId,
-              props.copyWith(
-                xVisible: horizontal ? val : props.xVisible,
-                yVisible: horizontal ? props.yVisible : val,
-              ),
-            );
-          },
-        ),
-      ),
-    );
 
     return PropertySection(
       title: 'Axes & Scales',
       icon: Icons.stacked_line_chart,
       commandNotifier: sectionCommands,
       children: [
-        if (horizontal || categorical)
-          categoryVisibleRow()
-        else ...[
-          PropertyRow(
-            label: 'X Range',
-            child: _MinMaxPair(
-              minField: PrimeNumberField(
-                value: props.xMin,
-                prefixText: 'Min: ',
-                allowAuto: true,
-                onChanged: (val) {
-                  ProjectState.instance.updateGraphProperties(
-                    nodeId,
-                    props.copyWith(xMin: () => val),
-                    isHomeUpdate: true,
-                  );
-                },
-              ),
-              maxField: PrimeNumberField(
-                value: props.xMax,
-                prefixText: 'Max: ',
-                allowAuto: true,
-                onChanged: (val) {
-                  ProjectState.instance.updateGraphProperties(
-                    nodeId,
-                    props.copyWith(xMax: () => val),
-                    isHomeUpdate: true,
-                  );
-                },
-              ),
-            ),
-          ),
-          PropertyRow(
-            label: 'Category Visible',
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: PrimeSwitch(
-                value: props.xVisible,
-                onChanged: (val) {
-                  ProjectState.instance.updateGraphProperties(
-                    nodeId,
-                    props.copyWith(xVisible: val),
-                  );
-                },
-              ),
-            ),
-          ),
-          PropertyRow(
-            label: 'Category Scale',
-            child: PrimeSelect<String>(
-              value: props.xScale,
-              options: const {
-                'Linear': 'Linear',
-                'Log': 'Logarithmic (Log10)',
-                'Sqrt': 'Square Root (√x)',
-              },
-              onChanged: (val) {
-                ProjectState.instance.updateGraphProperties(
-                  nodeId,
-                  props.copyWith(xScale: val),
-                );
-              },
-            ),
-          ),
-        ],
-        const SizedBox(height: 6),
-        Divider(height: 1, thickness: 0.5, color: PrimeTheme.borderSide),
-        const SizedBox(height: 6),
         PropertyRow(
           label: 'Value Range',
           child: percent
@@ -1716,7 +1594,24 @@ class _GraphInspector extends StatelessWidget {
                   ),
                 ),
         ),
-        valueVisibleRow(),
+        PropertyRow(
+          label: 'Value Visible',
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: PrimeSwitch(
+              value: valueVisible,
+              onChanged: (val) {
+                ProjectState.instance.updateGraphProperties(
+                  nodeId,
+                  props.copyWith(
+                    xVisible: horizontal ? val : props.xVisible,
+                    yVisible: horizontal ? props.yVisible : val,
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
         PropertyRow(
           label: 'Value Scale',
           child: percent

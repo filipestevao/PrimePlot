@@ -4,6 +4,23 @@ All notable changes to PrimePlot will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.3.0] - 2026-12-10
+
+### Added
+- First-class Text columns with editable categorical labels, numeric ↔ text role conversion, clipboard auto-detection, and round-trip support in `.primeplot` projects and CSV/TSV exports.
+- Bar charts with vertical and horizontal orientations plus Grouped, Stacked, and 100% Stacked layouts. Bar series support orientation-matched X/Y error bars, value labels, configurable width and outlines, and can be mixed with XY curves, area fills, and Functions on the same graph.
+- Area fill for Table series and Functions, with configurable color and opacity.
+- Pie and Donut charts with a dedicated graph type, five label modes, adjustable start angle and donut cutout, slice outlines, built-in and custom palettes, per-slice color overrides, category legends, and hover highlighting.
+- Chart Type selector plus contextual inspectors for XY, Bar, Pie, Table, and Function properties.
+- Add Bar Chart and Add Pie Chart actions in the Project Explorer and Command Palette, with starter `[Text, Y]` tables and chart-specific icons.
+
+### Changed
+- Bar graph inspectors expose only value-axis range, visibility, and scale controls; Pie graphs omit axis controls.
+
+### Fixed
+- PNG export ignores the current selection so exported figures always render all series at full opacity.
+- Pie graphs refresh immediately after slice color edits, including saved and reopened projects.
+
 ## [0.2.3] - 2026-12-05
 
 ### Added
