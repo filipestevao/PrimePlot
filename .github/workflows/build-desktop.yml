@@ -4,10 +4,14 @@
 name: Build Desktop
 
 on:
+  # `published` fires for both stable and pre-releases, including
+  # pre-releases promoted from drafts.
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Draft release tag to attach binaries to (leave empty to only produce artifacts)'
+        description: 'Release tag to attach binaries to (leave empty to only produce artifacts)'
         required: false
         type: string
 
@@ -15,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-${{ github.event.release.tag_name || inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -290,19 +294,21 @@ jobs:
   attach:
     name: Attach binaries to release
     needs: [linux, windows, macos]
-    if: inputs.release_tag != ''
+    if: github.event_name == 'release' || inputs.release_tag != ''
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
 
     steps:
       - name: Checkout source code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
 
       - name: Verify tag matches app version
-        env:
-          TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           APP_VERSION=$(sed -n 's/^version: *\([^+]*\).*/\1/p' frontend/pubspec.yaml)
@@ -310,11 +316,11 @@ jobs:
             echo "Could not read version from frontend/pubspec.yaml"
             exit 1
           fi
-          if [ "$TAG" != "v$APP_VERSION" ] && [ "$TAG" != "$APP_VERSION" ]; then
-            echo "Release tag '$TAG' does not match app version '$APP_VERSION' (expected v$APP_VERSION)"
+          if [ "$RELEASE_TAG" != "v$APP_VERSION" ] && [ "$RELEASE_TAG" != "$APP_VERSION" ]; then
+            echo "Release tag '$RELEASE_TAG' does not match app version '$APP_VERSION' (expected v$APP_VERSION)"
             exit 1
           fi
-          echo "Release tag $TAG matches app version $APP_VERSION"
+          echo "Release tag $RELEASE_TAG matches app version $APP_VERSION"
 
       - name: Download built binaries
         uses: actions/download-artifact@v8
@@ -338,9 +344,8 @@ jobs:
       - name: Upload assets to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.release_tag }}
         run: |
-          gh release upload "$TAG" \
+          gh release upload "$RELEASE_TAG" \
             dist/*.AppImage \
             dist/*.zip \
             dist/*.dmg \
