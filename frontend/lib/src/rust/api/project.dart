@@ -132,6 +132,92 @@ DTODataTable addColumns({
 DTODataTable addRows({required String tableId, required BigInt count}) =>
     RustLib.instance.api.crateApiProjectAddRows(tableId: tableId, count: count);
 
+/// Writes one cell and returns the updated row count, avoiding a full table
+/// clone for the common in-bounds edit path.
+BigInt setTableCell({
+  required String tableId,
+  required BigInt row,
+  required BigInt col,
+  required double numeric,
+  required String text,
+}) => RustLib.instance.api.crateApiProjectSetTableCell(
+  tableId: tableId,
+  row: row,
+  col: col,
+  numeric: numeric,
+  text: text,
+);
+
+DTODataTable setTableCellsBatch({
+  required String tableId,
+  required List<DTOCellPatch> patches,
+}) => RustLib.instance.api.crateApiProjectSetTableCellsBatch(
+  tableId: tableId,
+  patches: patches,
+);
+
+DTODataTable clearTableRange({
+  required String tableId,
+  required BigInt rowStart,
+  required BigInt rowEnd,
+  required BigInt colStart,
+  required BigInt colEnd,
+}) => RustLib.instance.api.crateApiProjectClearTableRange(
+  tableId: tableId,
+  rowStart: rowStart,
+  rowEnd: rowEnd,
+  colStart: colStart,
+  colEnd: colEnd,
+);
+
+DTODataTable insertTableRows({
+  required String tableId,
+  required BigInt atRow,
+  required BigInt count,
+}) => RustLib.instance.api.crateApiProjectInsertTableRows(
+  tableId: tableId,
+  atRow: atRow,
+  count: count,
+);
+
+DTODataTable deleteTableRows({
+  required String tableId,
+  required Uint64List indices,
+}) => RustLib.instance.api.crateApiProjectDeleteTableRows(
+  tableId: tableId,
+  indices: indices,
+);
+
+DTODataTable insertTableColumn({
+  required String tableId,
+  required BigInt atCol,
+  required String name,
+  required String role,
+}) => RustLib.instance.api.crateApiProjectInsertTableColumn(
+  tableId: tableId,
+  atCol: atCol,
+  name: name,
+  role: role,
+);
+
+DTODataTable removeTableColumns({
+  required String tableId,
+  required Uint64List indices,
+}) => RustLib.instance.api.crateApiProjectRemoveTableColumns(
+  tableId: tableId,
+  indices: indices,
+);
+
+DTODataTable sortTableByColumn({
+  required String tableId,
+  required BigInt colIndex,
+  required bool ascending,
+}) => RustLib.instance.api.crateApiProjectSortTableByColumn(
+  tableId: tableId,
+  colIndex: colIndex,
+  ascending: ascending,
+);
+
 /// Deep-copies a node subtree beside the original with fresh IDs —
 /// tables and all property entries included. The top copy is suffixed
 /// with `" copy"` and its DTO tree is returned.

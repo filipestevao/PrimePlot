@@ -73,6 +73,15 @@ pub struct DTODataTable {
     pub columns: Vec<DTODataColumn>,
 }
 
+/// One surgical cell edit used by the spreadsheet batch endpoints.
+#[derive(Clone, Debug)]
+pub struct DTOCellPatch {
+    pub row: usize,
+    pub col: usize,
+    pub numeric: f64,
+    pub text: String,
+}
+
 impl From<EngineDataTable> for DTODataTable {
     fn from(table: EngineDataTable) -> Self {
         Self {

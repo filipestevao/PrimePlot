@@ -35,6 +35,31 @@ const List<String> _fallbackPiePalette = [
   '#17BECF',
 ];
 
+/// Row count after trimming trailing rows whose every cell is empty
+/// (`NaN` numeric or blank Text). Keeps partially filled starter tables from
+/// rendering phantom bar categories / pie slices.
+int _materializedRowCount(DTODataTable table) {
+  var rowCount = 0;
+  for (final col in table.columns) {
+    rowCount = math.max(rowCount, col.data.length);
+    rowCount = math.max(rowCount, col.textData.length);
+  }
+  while (rowCount > 0 && _rowIsEmpty(table, rowCount - 1)) {
+    rowCount--;
+  }
+  return rowCount;
+}
+
+bool _rowIsEmpty(DTODataTable table, int row) {
+  for (final col in table.columns) {
+    if (row < col.data.length && !col.data[row].isNaN) return false;
+    if (row < col.textData.length && col.textData[row].trim().isNotEmpty) {
+      return false;
+    }
+  }
+  return true;
+}
+
 Color _parseColor(String value, Color fallback) {
   final trimmed = value.trim();
   final rgb = RegExp(
@@ -430,13 +455,9 @@ class PlotCanvas extends StatelessWidget {
                                 : tableData.columns[0]);
                       if (yColumns.isEmpty) yColumns.add(yCol);
 
-                      var rowCount = 0;
-                      for (final col in tableData.columns) {
-                        rowCount = math.max(rowCount, col.data.length);
-                      }
-                      if (textCol != null) {
-                        rowCount = math.max(rowCount, textCol.textData.length);
-                      }
+                      // Ignore trailing all-empty rows so starter tables do
+                      // not render blank bar categories.
+                      final rowCount = _materializedRowCount(tableData);
 
                       final labels = <String>[];
                       final xRaw = <double>[];
@@ -1164,13 +1185,9 @@ class PlotCanvas extends StatelessWidget {
       overrides = const <String>[];
     }
 
-    var rowCount = 0;
-    for (final col in table.columns) {
-      rowCount = math.max(rowCount, col.data.length);
-    }
-    if (textCol != null) {
-      rowCount = math.max(rowCount, textCol.textData.length);
-    }
+    // Trim trailing blank cells so partially filled category tables render
+    // only real slices.
+    final rowCount = _materializedRowCount(table);
 
     final slices = <PieSlice>[];
     for (var row = 0; row < rowCount; row++) {

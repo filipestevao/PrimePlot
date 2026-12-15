@@ -69,6 +69,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColumnStatistics dco_decode_column_statistics(dynamic raw);
 
   @protected
+  DTOCellPatch dco_decode_dto_cell_patch(dynamic raw);
+
+  @protected
   DTOColumnRole dco_decode_dto_column_role(dynamic raw);
 
   @protected
@@ -99,6 +102,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<DTOCellPatch> dco_decode_list_dto_cell_patch(dynamic raw);
+
+  @protected
   List<DTODataColumn> dco_decode_list_dto_data_column(dynamic raw);
 
   @protected
@@ -115,6 +121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  Uint64List dco_decode_list_prim_usize_strict(dynamic raw);
 
   @protected
   List<ProjectNode> dco_decode_list_project_node(dynamic raw);
@@ -216,6 +225,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ColumnStatistics sse_decode_column_statistics(SseDeserializer deserializer);
 
   @protected
+  DTOCellPatch sse_decode_dto_cell_patch(SseDeserializer deserializer);
+
+  @protected
   DTOColumnRole sse_decode_dto_column_role(SseDeserializer deserializer);
 
   @protected
@@ -248,6 +260,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<DTOCellPatch> sse_decode_list_dto_cell_patch(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<DTODataColumn> sse_decode_list_dto_data_column(
     SseDeserializer deserializer,
   );
@@ -268,6 +285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  Uint64List sse_decode_list_prim_usize_strict(SseDeserializer deserializer);
 
   @protected
   List<ProjectNode> sse_decode_list_project_node(SseDeserializer deserializer);
@@ -383,6 +403,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_dto_cell_patch(DTOCellPatch self, SseSerializer serializer);
+
+  @protected
   void sse_encode_dto_column_role(DTOColumnRole self, SseSerializer serializer);
 
   @protected
@@ -422,6 +445,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_dto_cell_patch(
+    List<DTOCellPatch> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_dto_data_column(
     List<DTODataColumn> self,
     SseSerializer serializer,
@@ -451,6 +480,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_usize_strict(
+    Uint64List self,
     SseSerializer serializer,
   );
 

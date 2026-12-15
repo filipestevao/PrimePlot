@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `detect_delimiter`, `normalise_cell_opt`, `normalise_cell`, `row_is_header`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 /// Fetches a high-performance mock scientific dataset from the core math engine.
 List<Point2D> getMockScientificData({required BigInt numPoints}) => RustLib
@@ -52,6 +52,35 @@ DTODataTable parseClipboardTable({required String raw}) =>
 /// Rust is the single source of truth for this threshold rule.
 bool applyScatterRule({required BigInt rowCount}) =>
     RustLib.instance.api.crateApiDataApplyScatterRule(rowCount: rowCount);
+
+/// One surgical cell edit used by the spreadsheet batch endpoints.
+class DTOCellPatch {
+  final BigInt row;
+  final BigInt col;
+  final double numeric;
+  final String text;
+
+  const DTOCellPatch({
+    required this.row,
+    required this.col,
+    required this.numeric,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      row.hashCode ^ col.hashCode ^ numeric.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DTOCellPatch &&
+          runtimeType == other.runtimeType &&
+          row == other.row &&
+          col == other.col &&
+          numeric == other.numeric &&
+          text == other.text;
+}
 
 /// DTOs for Table Data
 enum DTOColumnRole { x, y, xError, yError, text }

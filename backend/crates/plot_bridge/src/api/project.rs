@@ -43,10 +43,11 @@ impl From<EngineProjectNode> for ProjectNode {
     }
 }
 
-use crate::api::data::{DTOColumnRole, DTODataTable};
+use crate::api::data::{DTOCellPatch, DTOColumnRole, DTODataTable};
 use crate::api::sync::lock_or_recover;
 use data_engine::table::{
-    ColumnRole as EngineColumnRole, DataColumn as EngineDataColumn, DataTable as EngineDataTable,
+    CellPatch as EngineCellPatch, ColumnRole as EngineColumnRole, DataColumn as EngineDataColumn,
+    DataTable as EngineDataTable,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -54,6 +55,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 static PROJECT_STATE: OnceLock<Mutex<EngineProjectNode>> = OnceLock::new();
 static NEXT_ID: AtomicUsize = AtomicUsize::new(100);
+
+/// Hard ceiling shared by every row-growing endpoint (matches `add_rows`).
+const MAX_TABLE_ROWS: usize = 1_000_000;
 
 pub(crate) fn get_state() -> &'static Mutex<EngineProjectNode> {
     PROJECT_STATE.get_or_init(|| {
@@ -462,6 +466,167 @@ pub fn add_rows(table_id: String, count: usize) -> Result<crate::api::data::DTOD
         return Err("table would exceed 1000000 rows".to_string());
     }
     table.add_rows(count);
+    Ok(table.clone().into())
+}
+
+// ---------------------------------------------------------------------------
+// Surgical spreadsheet edits (Step A): single cells, ranges, rows & columns.
+// ---------------------------------------------------------------------------
+
+/// Writes one cell and returns the updated row count, avoiding a full table
+/// clone for the common in-bounds edit path.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_table_cell(
+    table_id: String,
+    row: usize,
+    col: usize,
+    numeric: f64,
+    text: String,
+) -> Result<usize, String> {
+    if row >= MAX_TABLE_ROWS {
+        return Err(format!("table would exceed {MAX_TABLE_ROWS} rows"));
+    }
+    let mut store = lock_or_recover(get_table_store());
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
+    table.set_cell(row, col, numeric, text)?;
+    Ok(table.row_count())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_table_cells_batch(
+    table_id: String,
+    patches: Vec<DTOCellPatch>,
+) -> Result<crate::api::data::DTODataTable, String> {
+    if patches.iter().any(|patch| patch.row >= MAX_TABLE_ROWS) {
+        return Err(format!("table would exceed {MAX_TABLE_ROWS} rows"));
+    }
+    let engine_patches: Vec<EngineCellPatch> = patches
+        .into_iter()
+        .map(|patch| EngineCellPatch {
+            row: patch.row,
+            col: patch.col,
+            numeric: patch.numeric,
+            text: patch.text,
+        })
+        .collect();
+    let mut store = lock_or_recover(get_table_store());
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
+    table.set_cells_batch(&engine_patches)?;
+    Ok(table.clone().into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn clear_table_range(
+    table_id: String,
+    row_start: usize,
+    row_end: usize,
+    col_start: usize,
+    col_end: usize,
+) -> Result<crate::api::data::DTODataTable, String> {
+    let mut store = lock_or_recover(get_table_store());
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
+    table.clear_range(row_start, row_end, col_start, col_end)?;
+    Ok(table.clone().into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn insert_table_rows(
+    table_id: String,
+    at_row: usize,
+    count: usize,
+) -> Result<crate::api::data::DTODataTable, String> {
+    if count == 0 {
+        return Err("row count must be at least 1".to_string());
+    }
+    let mut store = lock_or_recover(get_table_store());
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
+    let resulting_rows = at_row.saturating_add(count);
+    if resulting_rows > MAX_TABLE_ROWS {
+        return Err(format!("table would exceed {MAX_TABLE_ROWS} rows"));
+    }
+    table.insert_rows(at_row, count)?;
+    Ok(table.clone().into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn delete_table_rows(
+    table_id: String,
+    indices: Vec<usize>,
+) -> Result<crate::api::data::DTODataTable, String> {
+    let mut store = lock_or_recover(get_table_store());
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
+    table.delete_rows(indices)?;
+    Ok(table.clone().into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn insert_table_column(
+    table_id: String,
+    at_col: usize,
+    name: String,
+    role: String,
+) -> Result<crate::api::data::DTODataTable, String> {
+    let role = parse_engine_role(&role)?;
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("column name must not be empty".to_string());
+    }
+    let mut store = lock_or_recover(get_table_store());
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
+    let rows = table.row_count();
+    let is_text = matches!(role, EngineColumnRole::Text);
+    table.insert_column(
+        at_col,
+        EngineDataColumn {
+            name: clean.to_string(),
+            role,
+            data: vec![f64::NAN; rows],
+            text_data: if is_text {
+                vec![String::new(); rows]
+            } else {
+                Vec::new()
+            },
+        },
+    )?;
+    Ok(table.clone().into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn remove_table_columns(
+    table_id: String,
+    indices: Vec<usize>,
+) -> Result<crate::api::data::DTODataTable, String> {
+    let mut store = lock_or_recover(get_table_store());
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
+    table.remove_columns(indices)?;
+    Ok(table.clone().into())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn sort_table_by_column(
+    table_id: String,
+    col_index: usize,
+    ascending: bool,
+) -> Result<crate::api::data::DTODataTable, String> {
+    let mut store = lock_or_recover(get_table_store());
+    let table = store
+        .get_mut(&table_id)
+        .ok_or_else(|| table_not_found(&table_id))?;
+    table.sort_by_column(col_index, ascending)?;
     Ok(table.clone().into())
 }
 
@@ -896,6 +1061,94 @@ mod tests {
         // unknown table is a clean error
         assert!(lock_or_recover(get_table_store()).get("nope").is_none());
         assert!(add_column("nope".to_string(), "A".to_string(), "X".to_string()).is_err());
+
+        restore_tables_engine(saved);
+    }
+
+    #[test]
+    fn surgical_table_endpoints_round_trip() {
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved = snapshot_tables_engine();
+        seed_table();
+
+        let rows = set_table_cell("coltest_1".to_string(), 3, 1, 7.5, String::new()).unwrap();
+        assert_eq!(rows, 4);
+        let t = get_table("coltest_1".to_string());
+        assert_eq!(t.columns[0].data.len(), 4);
+        assert!(t.columns[0].data[3].is_nan());
+        assert_eq!(t.columns[1].data[3], 7.5);
+
+        let t = set_table_cells_batch(
+            "coltest_1".to_string(),
+            vec![
+                DTOCellPatch {
+                    row: 4,
+                    col: 0,
+                    numeric: 1.0,
+                    text: String::new(),
+                },
+                DTOCellPatch {
+                    row: 2,
+                    col: 1,
+                    numeric: 3.5,
+                    text: String::new(),
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(t.columns[0].data.len(), 5);
+        assert_eq!(t.columns[1].data[2], 3.5);
+        assert!(set_table_cells_batch(
+            "coltest_1".to_string(),
+            vec![DTOCellPatch {
+                row: 1,
+                col: 99,
+                numeric: 1.0,
+                text: String::new(),
+            }],
+        )
+        .is_err());
+
+        let t = clear_table_range("coltest_1".to_string(), 1, 99, 0, 99).unwrap();
+        assert!(t.columns[1].data[1..].iter().all(|v| v.is_nan()));
+        assert_eq!(t.columns[0].data[0], 1.0);
+
+        let t = insert_table_rows("coltest_1".to_string(), 1, 2).unwrap();
+        assert_eq!(t.columns[0].data.len(), 7);
+        assert_eq!(t.columns[0].data[0], 1.0);
+        assert!(t.columns[0].data[1..3].iter().all(|v| v.is_nan()));
+        let t = delete_table_rows("coltest_1".to_string(), vec![0, 0, 99]).unwrap();
+        assert_eq!(t.columns[0].data.len(), 6);
+
+        let t = insert_table_column(
+            "coltest_1".to_string(),
+            1,
+            "Err".to_string(),
+            "YError".to_string(),
+        )
+        .unwrap();
+        assert_eq!(t.columns[1].name, "Err");
+        assert!(matches!(
+            t.columns[1].role,
+            crate::api::data::DTOColumnRole::YError
+        ));
+        assert!(insert_table_column(
+            "coltest_1".to_string(),
+            9,
+            "Bad".to_string(),
+            "Y".to_string(),
+        )
+        .is_err());
+
+        let t = sort_table_by_column("coltest_1".to_string(), 1, true).unwrap();
+        assert_eq!(t.columns[1].name, "Err");
+        assert!(sort_table_by_column("coltest_1".to_string(), 99, true).is_err());
+
+        let t = remove_table_columns("coltest_1".to_string(), vec![1]).unwrap();
+        assert_eq!(t.columns.len(), 2);
+        // Last X / last Y guards run before mutation.
+        assert!(remove_table_columns("coltest_1".to_string(), vec![0, 1]).is_err());
+        assert_eq!(get_table("coltest_1".to_string()).columns.len(), 2);
 
         restore_tables_engine(saved);
     }
