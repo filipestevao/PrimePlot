@@ -1,15 +1,16 @@
 // Copyright (C) 2026 Filipe Estevão
 // This program is licensed under the GPLv3. See LICENSE for details.
 
-import 'dart:typed_data';
+import 'dart:math' as math;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme.dart';
 import '../../core/state.dart';
 import '../../core/number_format.dart';
 import '../../src/rust/api/data.dart';
-import '../../src/rust/api/project.dart';
 import '../components/prime_select.dart';
+import 'table_selection.dart';
 
 class DataTablePanel extends StatefulWidget {
   const DataTablePanel({super.key});
@@ -21,58 +22,248 @@ class DataTablePanel extends StatefulWidget {
 class _DataTablePanelState extends State<DataTablePanel> {
   final ScrollController _horizontalController = ScrollController();
   final ScrollController _verticalController = ScrollController();
+  final ScrollController _gutterController = ScrollController();
 
-  // Fixed layout widths: the scroll content budgets index + data columns
-  // + the trailing add-column button, so growing the table never overflows.
+  // Fixed layout widths: the scroll content budgets data columns + the
+  // trailing add-column button, so growing the table never overflows. The `#`
+  // gutter lives outside the horizontal scroller and stays pinned.
   static const double _indexColWidth = 40.0;
   static const double _dataColWidth = 100.0;
+  static const double _minColWidth = 60.0;
+  static const double _maxColWidth = 420.0;
   static const double _addColWidth = 36.0;
-  /// Fixed row height for O(1) virtualization (see `itemExtent` on the
-  /// `ListView.builder`).  Also used to compute vertical scroll offsets
-  /// when TAB-navigating between cells.
+
+  /// Fixed row height for O(1) virtualization (see `itemExtent` on both
+  /// synchronized `ListView.builder`s). Also powers scroll-into-view math.
   static const double _rowHeight = 28.0;
+  static const double _headerHeight = 50.0;
+  static const double _valueBarHeight = 28.0;
+  static const double _statsFooterHeight = 22.0;
+  static const int _trailingGhostRows = 15;
+  static const int _minDisplayRows = 25;
+
+  final GlobalKey _dataViewportKey = GlobalKey();
+  final Map<String, Map<int, double>> _columnWidthsByTable = {};
+  bool _isDraggingCells = false;
+  CellRange? _fillDragSource;
+  CellRange? _fillPreviewRange;
+
+  final SpreadsheetSelectionController _selection =
+      SpreadsheetSelectionController();
 
   int? _editingRow;
   int? _editingCol;
+  String _editOriginalValue = '';
   int? _renamingCol;
-
-  final Set<int> _selectedRows = {};
-  final Set<int> _selectedCols = {};
+  String? _lastTableId;
+  int _virtualRowCapacity = 0;
+  int? _rowDragAnchor;
+  int? _colDragAnchor;
+  bool _syncingVerticalScroll = false;
+  int? _lastCellClickRow;
+  int? _lastCellClickCol;
+  Duration _lastCellClickTime = Duration.zero;
+  int? _lastHeaderClickCol;
+  Duration _lastHeaderClickTime = Duration.zero;
+  int? _lastResizeClickCol;
+  Duration _lastResizeClickTime = Duration.zero;
+  static const Duration _doubleClickWindow = Duration(milliseconds: 400);
 
   final TextEditingController _editController = TextEditingController();
   final TextEditingController _renameController = TextEditingController();
-  final FocusNode _tableFocus = FocusNode();
-  final FocusNode _cellFocus = FocusNode();
+  final TextEditingController _valueBarController = TextEditingController();
+  final FocusScopeNode _tableFocusScope = FocusScopeNode(
+    debugLabel: 'table-focus-scope',
+  );
+  final FocusNode _gridFocus = FocusNode(debugLabel: 'table-grid');
+  final FocusNode _editorFocus = FocusNode(debugLabel: 'table-editor');
+  final FocusNode _renameFocus = FocusNode(debugLabel: 'table-rename');
+  late final FocusNode _valueBarFocus = FocusNode(
+    debugLabel: 'table-value-bar',
+    onKeyEvent: _handleValueBarKeyEvent,
+  );
 
-  bool _isMouseDown = false;
+  bool get _isEditing => _editingRow != null && _editingCol != null;
 
   @override
   void initState() {
     super.initState();
+    final initial = ProjectState.instance.activeTable.value;
+    if (initial != null) {
+      _lastTableId = initial.id;
+      if (initial.columns.isNotEmpty) {
+        _selection.selectSingle(0, 0);
+      }
+    }
+    _selection.addListener(_onSelectionChanged);
+    _verticalController.addListener(_onVerticalScroll);
+    _gutterController.addListener(_onGutterScroll);
     ProjectState.instance.isTableEditable.addListener(_onEditStateChanged);
+    ProjectState.instance.activeTable.addListener(_onActiveTableChanged);
+    _syncValueBar();
+  }
+
+  void _onSelectionChanged() {
+    if (!mounted) return;
+    _syncValueBar();
+    setState(() {});
+    _scheduleSelectionIntoView();
+  }
+
+  void _onActiveTableChanged() {
+    if (!mounted) return;
+    final table = ProjectState.instance.activeTable.value;
+    if (table == null) {
+      if (_isEditing || _renamingCol != null) {
+        _gridFocus.requestFocus();
+        setState(() {
+          _editingRow = null;
+          _editingCol = null;
+          _editOriginalValue = '';
+          _renamingCol = null;
+        });
+      }
+      _selection.clear();
+      _syncValueBar();
+      return;
+    }
+
+    final colCount = table.columns.length;
+    if (table.id != _lastTableId) {
+      _lastTableId = table.id;
+      _virtualRowCapacity = 0;
+      final hadEditOrRename = _isEditing || _renamingCol != null;
+      if (hadEditOrRename) {
+        _gridFocus.requestFocus();
+        setState(() {
+          _editingRow = null;
+          _editingCol = null;
+          _editOriginalValue = '';
+          _renamingCol = null;
+        });
+      }
+      _selection.clear();
+      if (colCount > 0) _selection.selectSingle(0, 0);
+      _syncValueBar();
+      return;
+    }
+
+    final widths = _columnWidthsByTable[table.id];
+    if (widths != null) {
+      widths.removeWhere((index, _) => index < 0 || index >= colCount);
+    }
+
+    final rowCount = _rowCount(table);
+    final maxRows = math.max(
+      _displayRowCount(table),
+      math.max(
+        math.max(rowCount + _trailingGhostRows, _minDisplayRows),
+        _virtualRowCapacity,
+      ),
+    );
+    _selection.clampTo(maxRows, colCount);
+
+    if (_selection.anchor == null && _selection.focus == null && colCount > 0) {
+      _selection.selectSingle(0, 0);
+    }
+
+    if (_isEditing && (_editingCol! < 0 || _editingCol! >= colCount)) {
+      _gridFocus.requestFocus();
+      setState(() {
+        _editingRow = null;
+        _editingCol = null;
+        _editOriginalValue = '';
+      });
+    }
+    if (_renamingCol != null &&
+        (_renamingCol! < 0 || _renamingCol! >= colCount)) {
+      _gridFocus.requestFocus();
+      setState(() => _renamingCol = null);
+    }
+    _syncValueBar();
   }
 
   void _onEditStateChanged() {
-    if (!ProjectState.instance.isTableEditable.value) {
+    if (!mounted) return;
+    if (ProjectState.instance.isTableEditable.value) return;
+    final wasEditorFocused = _editorFocus.hasFocus;
+    final wasRenameFocused = _renameFocus.hasFocus;
+    if (_isEditing || _renamingCol != null) {
+      if (wasEditorFocused || wasRenameFocused) {
+        _gridFocus.requestFocus();
+      }
       setState(() {
-        _selectedRows.clear();
-        _selectedCols.clear();
         _editingRow = null;
         _editingCol = null;
+        _editOriginalValue = '';
         _renamingCol = null;
       });
+    }
+    _syncValueBar();
+  }
+
+  void _onVerticalScroll() {
+    _syncVertical(_verticalController, _gutterController);
+    _maybeGrowVirtualRows();
+  }
+
+  void _onGutterScroll() {
+    _syncVertical(_gutterController, _verticalController);
+    _maybeGrowVirtualRows();
+  }
+
+  void _syncVertical(ScrollController from, ScrollController to) {
+    if (_syncingVerticalScroll) return;
+    if (!from.hasClients || !to.hasClients) return;
+    final maxExtent = to.position.maxScrollExtent;
+    final target = from.offset.clamp(0.0, maxExtent).toDouble();
+    if ((to.offset - target).abs() < 0.01) return;
+    _syncingVerticalScroll = true;
+    try {
+      to.jumpTo(target);
+    } finally {
+      _syncingVerticalScroll = false;
+    }
+  }
+
+  void _maybeGrowVirtualRows() {
+    if (!mounted) return;
+    final controller = _verticalController.hasClients
+        ? _verticalController
+        : (_gutterController.hasClients ? _gutterController : null);
+    if (controller == null) return;
+    final position = controller.position;
+    if (!position.hasViewportDimension) return;
+    if (position.maxScrollExtent <= 0) return;
+    if (position.pixels < position.maxScrollExtent - _rowHeight * 3) return;
+    final table = ProjectState.instance.activeTable.value;
+    if (table == null) return;
+    final display = _displayRowCount(table);
+    final next = display + 50;
+    if (next > _virtualRowCapacity) {
+      setState(() => _virtualRowCapacity = next);
     }
   }
 
   @override
   void dispose() {
     ProjectState.instance.isTableEditable.removeListener(_onEditStateChanged);
+    ProjectState.instance.activeTable.removeListener(_onActiveTableChanged);
+    _selection.removeListener(_onSelectionChanged);
+    _verticalController.removeListener(_onVerticalScroll);
+    _gutterController.removeListener(_onGutterScroll);
     _horizontalController.dispose();
     _verticalController.dispose();
+    _gutterController.dispose();
+    _selection.dispose();
     _editController.dispose();
     _renameController.dispose();
-    _tableFocus.dispose();
-    _cellFocus.dispose();
+    _valueBarController.dispose();
+    _tableFocusScope.dispose();
+    _gridFocus.dispose();
+    _editorFocus.dispose();
+    _renameFocus.dispose();
+    _valueBarFocus.dispose();
     super.dispose();
   }
 
@@ -118,6 +309,253 @@ class _DataTablePanelState extends State<DataTablePanel> {
     return count;
   }
 
+  int _displayRowCount(DTODataTable table) {
+    final materialized = _rowCount(table);
+    var count = math.max(materialized + _trailingGhostRows, _minDisplayRows);
+    if (_virtualRowCapacity > count) count = _virtualRowCapacity;
+    var maxRow = 0;
+    final active = _selection.activeCell;
+    if (active != null && active.row > maxRow) maxRow = active.row;
+    final anchor = _selection.anchor;
+    if (anchor != null && anchor.row > maxRow) maxRow = anchor.row;
+    for (final interval in _selection.selectedRows) {
+      if (interval.end > maxRow) maxRow = interval.end;
+    }
+    count = math.max(count, maxRow + _trailingGhostRows + 1);
+    return count;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Column widths
+  // ---------------------------------------------------------------------------
+
+  Map<int, double> _colWidths(DTODataTable table) =>
+      _columnWidthsByTable.putIfAbsent(table.id, () => <int, double>{});
+
+  double _colWidth(DTODataTable table, int col) {
+    final width = _columnWidthsByTable[table.id]?[col] ?? _dataColWidth;
+    return width.clamp(_minColWidth, _maxColWidth).toDouble();
+  }
+
+  double _columnsTotalWidth(DTODataTable table) {
+    var total = _addColWidth;
+    for (var i = 0; i < table.columns.length; i++) {
+      total += _colWidth(table, i);
+    }
+    return total;
+  }
+
+  double _columnLeft(DTODataTable table, int col) {
+    var left = 0.0;
+    for (var i = 0; i < col && i < table.columns.length; i++) {
+      left += _colWidth(table, i);
+    }
+    return left;
+  }
+
+  int _columnAtContentX(DTODataTable table, double x) {
+    if (table.columns.isEmpty) return 0;
+    if (x <= 0) return 0;
+    var acc = 0.0;
+    for (var i = 0; i < table.columns.length; i++) {
+      final width = _colWidth(table, i);
+      if (x < acc + width) return i;
+      acc += width;
+    }
+    return table.columns.length - 1;
+  }
+
+  double _measureTextWidth(String text, TextStyle style) {
+    if (text.isEmpty) return 0;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  void _autoFitColumn(DTODataTable table, int col) {
+    if (col < 0 || col >= table.columns.length) return;
+    final column = table.columns[col];
+    const cellStyle = TextStyle(fontSize: 12);
+    const headerStyle = TextStyle(fontSize: 11, fontWeight: FontWeight.bold);
+    var maxWidth =
+        math.max(
+          _measureTextWidth(column.name, headerStyle),
+          _measureTextWidth('[${_roleBadge(column.role)}]', headerStyle),
+        ) +
+        24.0;
+    final materialized = _rowCount(table);
+    if (materialized > 0) {
+      var firstRow = 0;
+      var lastRow = math.min(materialized - 1, 199);
+      if (_verticalController.hasClients) {
+        final position = _verticalController.position;
+        if (position.hasViewportDimension) {
+          firstRow = (position.pixels / _rowHeight).floor().clamp(
+            0,
+            materialized - 1,
+          );
+          lastRow =
+              ((position.pixels + position.viewportDimension) / _rowHeight)
+                  .ceil()
+                  .clamp(firstRow, materialized - 1);
+        }
+      }
+      if (lastRow - firstRow > 300) lastRow = firstRow + 300;
+      for (var row = firstRow; row <= lastRow; row++) {
+        final String text;
+        if (column.role == DTOColumnRole.text) {
+          text = row < column.textData.length ? column.textData[row] : '';
+        } else {
+          final raw = row < column.data.length ? column.data[row] : double.nan;
+          text = raw.isNaN ? '' : formatTableCell(raw);
+        }
+        if (text.isEmpty) continue;
+        maxWidth = math.max(
+          maxWidth,
+          _measureTextWidth(text, cellStyle) + 24.0,
+        );
+      }
+    }
+    final width = maxWidth.clamp(_minColWidth, _maxColWidth).toDouble();
+    setState(() {
+      _colWidths(table)[col] = width;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cell Value Bar
+  // ---------------------------------------------------------------------------
+
+  String _editableCellText(DTODataTable table, int row, int col) {
+    if (col < 0 || col >= table.columns.length || row < 0) return '';
+    final column = table.columns[col];
+    if (column.role == DTOColumnRole.text) {
+      return row < column.textData.length ? column.textData[row] : '';
+    }
+    final raw = row < column.data.length ? column.data[row] : double.nan;
+    return formatEditableNumber(raw);
+  }
+
+  void _syncValueBar() {
+    final table = ProjectState.instance.activeTable.value;
+    var text = '';
+    if (table != null && table.columns.isNotEmpty) {
+      final active = _selection.activeCell;
+      if (active != null) {
+        final coord = active.clamped(
+          _displayRowCount(table),
+          table.columns.length,
+        );
+        text = _editableCellText(table, coord.row, coord.col);
+      }
+    }
+    if (_valueBarController.text == text) return;
+    _valueBarController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _commitValueBar() {
+    final table = ProjectState.instance.activeTable.value;
+    if (table != null &&
+        table.columns.isNotEmpty &&
+        ProjectState.instance.isTableEditable.value) {
+      final active = _selection.activeCell;
+      if (active != null) {
+        final coord = active.clamped(
+          _displayRowCount(table),
+          table.columns.length,
+        );
+        final err = ProjectState.instance.commitTableCell(
+          table.id,
+          coord.row,
+          coord.col,
+          _valueBarController.text,
+        );
+        if (err != null) _snack('Edit failed: $err', error: true);
+      }
+    }
+    _syncValueBar();
+    _gridFocus.requestFocus();
+  }
+
+  KeyEventResult _handleValueBarKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      if (event is KeyDownEvent) {
+        _syncValueBar();
+        _gridFocus.requestFocus();
+      }
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (event is KeyDownEvent) _commitValueBar();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.tab) {
+      if (event is KeyDownEvent) {
+        _commitValueBar();
+        final table = ProjectState.instance.activeTable.value;
+        if (table != null && table.columns.isNotEmpty) {
+          _advanceTab(
+            table,
+            forward: !HardwareKeyboard.instance.isShiftPressed,
+          );
+        }
+        _gridFocus.requestFocus();
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Selection helpers for menus & clipboard
+  // ---------------------------------------------------------------------------
+
+  CellRange? _materializedSelectionRange(DTODataTable table) {
+    final materialized = _rowCount(table);
+    final colCount = table.columns.length;
+    if (materialized <= 0 || colCount <= 0) return null;
+    final limitRows = _selection.kind == SelectionKind.all
+        ? materialized
+        : _displayRowCount(table);
+    final range = _selection.effectiveRange(limitRows, colCount);
+    if (range == null || range.top >= materialized) return null;
+    return CellRange(
+      range.top,
+      range.left,
+      math.min(range.bottom, materialized - 1),
+      range.right,
+    );
+  }
+
+  Future<void> _handleCopy() async {
+    final table = ProjectState.instance.activeTable.value;
+    if (table == null) return;
+    final range = _materializedSelectionRange(table);
+    if (range == null) return;
+    await Clipboard.setData(
+      ClipboardData(text: _serializeTableSelectionTsv(table, range)),
+    );
+  }
+
+  Future<void> _handleCut() async {
+    await _handleCopy();
+    final table = ProjectState.instance.activeTable.value;
+    if (table != null) _clearSelectedCells(table);
+  }
+
   // ---------------------------------------------------------------------------
   // Paste handler
   // ---------------------------------------------------------------------------
@@ -127,174 +565,1109 @@ class _DataTablePanelState extends State<DataTablePanel> {
   Future<void> _handlePaste() async {
     if (_isPasting) return;
     _isPasting = true;
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text == null || data!.text!.trim().isEmpty) {
-        _isPasting = false;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final raw = data?.text;
+      if (!mounted || raw == null || raw.trim().isEmpty) return;
+
+      final table = ProjectState.instance.activeTable.value;
+      if (table == null) return;
+
+      // A blank table is an invitation to import a full clipboard table with
+      // headers/delimiters/roles rather than pasting into pre-made columns.
+      if (_isTableBlank(table)) {
+        ProjectState.instance.handlePaste(raw, displayName: 'Pasted Table');
         return;
+      }
+      if (!ProjectState.instance.isTableEditable.value) return;
+
+      final grid = _parseClipboardGrid(raw);
+      if (grid == null || grid.isEmpty) return;
+      final height = grid.length;
+      final width = grid.fold<int>(0, (maxWidth, row) {
+        return math.max(maxWidth, row.length);
+      });
+      if (height == 0 || width == 0) return;
+
+      final selectionRange = _materializedSelectionRange(table);
+      if (height == 1 &&
+          width == 1 &&
+          selectionRange != null &&
+          selectionRange.cellCount > 1) {
+        _broadcastPasteTableCells(table, selectionRange, grid[0][0]);
+        _gridFocus.requestFocus();
+        return;
+      }
+
+      final anchor = _selection.anchor ?? _selection.activeCell;
+      final startRow = math.max(0, anchor?.row ?? 0);
+      final colCount = table.columns.length;
+      if (colCount == 0) {
+        ProjectState.instance.handlePaste(raw, displayName: 'Pasted Table');
+        return;
+      }
+      final startCol = math.max(0, anchor?.col ?? 0).clamp(0, colCount - 1);
+
+      // Wide pastes append the missing Y columns instead of silently
+      // truncating the right-hand side of the clipboard block.
+      final neededCols = startCol + width;
+      var workingTable = table;
+      if (neededCols > colCount) {
+        var missing = neededCols - colCount;
+        while (missing > 0) {
+          final batch = math.min(missing, 100);
+          final err = ProjectState.instance.addTableColumns(
+            workingTable.id,
+            batch,
+            DTOColumnRole.y,
+          );
+          if (err != null) {
+            _snack('Paste failed: $err', error: true);
+            return;
+          }
+          missing -= batch;
+        }
+        workingTable = ProjectState.instance.activeTable.value ?? workingTable;
+      }
+
+      final patches = <DTOCellPatch>[];
+      for (var r = 0; r < height; r++) {
+        final row = grid[r];
+        for (var c = 0; c < width; c++) {
+          final colIndex = startCol + c;
+          final rawCell = c < row.length ? row[c] : '';
+          final column = workingTable.columns[colIndex];
+          if (column.role == DTOColumnRole.text) {
+            patches.add(
+              DTOCellPatch(
+                row: BigInt.from(startRow + r),
+                col: BigInt.from(colIndex),
+                numeric: double.nan,
+                text: rawCell,
+              ),
+            );
+          } else {
+            patches.add(
+              DTOCellPatch(
+                row: BigInt.from(startRow + r),
+                col: BigInt.from(colIndex),
+                numeric: tryParseLocalized(rawCell) ?? double.nan,
+                text: '',
+              ),
+            );
+          }
+        }
+      }
+
+      final err = ProjectState.instance.commitTableCellsBatch(
+        workingTable.id,
+        patches,
+      );
+      if (err != null) {
+        _snack('Paste failed: $err', error: true);
+        return;
+      }
+      final endRow = startRow + height - 1;
+      final endCol = startCol + width - 1;
+      _selection.selectSingle(startRow, startCol);
+      _selection.extendTo(endRow, endCol);
+      _gridFocus.requestFocus();
+    } finally {
+      _isPasting = false;
     }
-    ProjectState.instance.handlePaste(data.text!, displayName: 'Pasted Table');
-    _isPasting = false;
+  }
+
+  void _broadcastPasteTableCells(
+    DTODataTable table,
+    CellRange range,
+    String rawCell,
+  ) {
+    final patches = <DTOCellPatch>[];
+    final parsed = tryParseLocalized(rawCell) ?? double.nan;
+    for (var row = range.top; row <= range.bottom; row++) {
+      for (var col = range.left; col <= range.right; col++) {
+        final column = table.columns[col];
+        if (column.role == DTOColumnRole.text) {
+          patches.add(
+            DTOCellPatch(
+              row: BigInt.from(row),
+              col: BigInt.from(col),
+              numeric: double.nan,
+              text: rawCell,
+            ),
+          );
+        } else {
+          patches.add(
+            DTOCellPatch(
+              row: BigInt.from(row),
+              col: BigInt.from(col),
+              numeric: parsed,
+              text: '',
+            ),
+          );
+        }
+      }
+    }
+    final err = ProjectState.instance.commitTableCellsBatch(table.id, patches);
+    if (err != null) _snack('Paste failed: $err', error: true);
   }
 
   // ---------------------------------------------------------------------------
-  // Cell navigation: TAB / Shift+TAB / Enter
+  // Drag fill handle
   // ---------------------------------------------------------------------------
 
-  /// Commits any in-progress edit, then moves the cell cursor:
-  ///   • **forward** (TAB): next column, wrapping to row+1 col 0.
-  ///   • **backward** (Shift+TAB): previous column, wrapping to row-1 last col.
-  ///   • **down** (Enter): next row in the same column.
-  /// After moving, scrolls the target cell into view and enters edit mode
-  /// with all text selected (type-to-replace).
-  void _moveCellFocus({required bool forward, bool down = false}) {
-    final tableData = ProjectState.instance.activeTable.value;
-    if (tableData == null || tableData.columns.isEmpty) return;
-    final colCount = tableData.columns.length;
-    final rowCount = _rowCount(tableData);
-    if (rowCount == 0 || colCount == 0) return;
+  void _startFillDrag(PointerDownEvent event) {
+    if ((event.buttons & kPrimaryButton) == 0) return;
+    final table = ProjectState.instance.activeTable.value;
+    if (table == null || table.columns.isEmpty) return;
+    if (_isEditing || _renamingCol != null) return;
+    final source = _materializedSelectionRange(table);
+    if (source == null) return;
+    _gridFocus.requestFocus();
+    _isDraggingCells = false;
+    _rowDragAnchor = null;
+    _colDragAnchor = null;
+    setState(() {
+      _fillDragSource = source;
+      _fillPreviewRange = null;
+    });
+  }
 
-    int r;
-    int c;
-    if (_editingRow != null &&
-        _editingCol != null &&
-        _validCell(tableData, _editingRow!, _editingCol!)) {
-      r = _editingRow!;
-      c = _editingCol!;
-      _commitEdit(tableData, r, c, _editController.text);
+  void _updateFillPreview(Offset globalPosition) {
+    final source = _fillDragSource;
+    if (source == null) return;
+    final table = ProjectState.instance.activeTable.value;
+    if (table == null || table.columns.isEmpty) return;
+    final box =
+        _dataViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final local = box.globalToLocal(globalPosition);
+    final dataDy = local.dy - (_headerHeight + 1.0);
+    final verticalOffset = _verticalController.hasClients
+        ? _verticalController.offset
+        : 0.0;
+    final horizontalOffset = _horizontalController.hasClients
+        ? _horizontalController.offset
+        : 0.0;
+    final displayRows = _displayRowCount(table);
+    final targetRow = ((dataDy + verticalOffset) / _rowHeight)
+        .floor()
+        .clamp(0, math.max(0, displayRows - 1))
+        .toInt();
+    final targetCol = _columnAtContentX(table, local.dx + horizontalOffset)
+        .clamp(0, table.columns.length - 1)
+        .toInt();
+    final extension = _computeFillExtension(source, targetRow, targetCol);
+    if (extension == _fillPreviewRange) return;
+    setState(() => _fillPreviewRange = extension);
+  }
 
-      if (down) {
-        // Enter: advance one row, same column
-        r++;
-        if (r >= rowCount) r = 0;
-      } else if (forward) {
-        c++;
-        if (c >= colCount) {
-          c = 0;
-          r++;
+  CellRange? _computeFillExtension(
+    CellRange source,
+    int targetRow,
+    int targetCol,
+  ) {
+    final verticalOverhang = targetRow < source.top
+        ? source.top - targetRow
+        : targetRow > source.bottom
+        ? targetRow - source.bottom
+        : 0;
+    final horizontalOverhang = targetCol < source.left
+        ? source.left - targetCol
+        : targetCol > source.right
+        ? targetCol - source.right
+        : 0;
+    if (verticalOverhang == 0 && horizontalOverhang == 0) return null;
+    if (verticalOverhang >= horizontalOverhang) {
+      if (targetRow > source.bottom) {
+        return CellRange(
+          source.bottom + 1,
+          source.left,
+          targetRow,
+          source.right,
+        );
+      }
+      return CellRange(
+        targetRow,
+        source.left,
+        source.top - 1,
+        source.right,
+      );
+    }
+    if (targetCol > source.right) {
+      return CellRange(
+        source.top,
+        source.right + 1,
+        source.bottom,
+        targetCol,
+      );
+    }
+    return CellRange(source.top, targetCol, source.bottom, source.left - 1);
+  }
+
+  void _commitFill(CellRange source, CellRange extension) {
+    final table = ProjectState.instance.activeTable.value;
+    if (table == null || table.columns.isEmpty) return;
+    if (source.right >= table.columns.length) return;
+    if (extension.right >= table.columns.length) return;
+    final vertical =
+        extension.top > source.bottom || extension.bottom < source.top;
+    final patches = <DTOCellPatch>[];
+    if (vertical) {
+      final below = extension.top > source.bottom;
+      for (var col = source.left; col <= source.right; col++) {
+        final column = table.columns[col];
+        if (column.role == DTOColumnRole.text) {
+          for (var row = extension.top; row <= extension.bottom; row++) {
+            final sourceRow =
+                source.top +
+                _positiveMod(row - source.top, source.height);
+            patches.add(
+              DTOCellPatch(
+                row: BigInt.from(row),
+                col: BigInt.from(col),
+                numeric: double.nan,
+                text: _rawTextAt(table, sourceRow, col),
+              ),
+            );
+          }
+          continue;
         }
-        if (r >= rowCount) r = 0;
-      } else {
-        c--;
-        if (c < 0) {
-          c = colCount - 1;
-          r--;
+
+        final points = <({int row, double value})>[];
+        for (var row = source.top; row <= source.bottom; row++) {
+          final value = _rawNumberAt(table, row, col);
+          if (value.isFinite) points.add((row: row, value: value));
         }
-        if (r < 0) r = rowCount - 1;
+        double? step;
+        if (points.length >= 2) {
+          final first = points.first;
+          final last = points.last;
+          final span = last.row - first.row;
+          if (span > 0) step = (last.value - first.value) / span;
+        }
+
+        for (var row = extension.top; row <= extension.bottom; row++) {
+          final double value;
+          if (step != null) {
+            if (below) {
+              final anchor = points.last;
+              value = anchor.value + step * (row - anchor.row);
+            } else {
+              final anchor = points.first;
+              value = anchor.value - step * (anchor.row - row);
+            }
+          } else {
+            final sourceRow =
+                source.top +
+                _positiveMod(row - source.top, source.height);
+            value = _rawNumberAt(table, sourceRow, col);
+          }
+          patches.add(
+            DTOCellPatch(
+              row: BigInt.from(row),
+              col: BigInt.from(col),
+              numeric: value,
+              text: '',
+            ),
+          );
+        }
       }
     } else {
-      r = forward ? 0 : rowCount - 1;
-      c = forward ? 0 : colCount - 1;
-    }
+      final right = extension.left > source.right;
+      for (var row = source.top; row <= source.bottom; row++) {
+        final points = <({int col, double value})>[];
+        for (var col = source.left; col <= source.right; col++) {
+          final column = table.columns[col];
+          if (column.role == DTOColumnRole.text) continue;
+          final value = _rawNumberAt(table, row, col);
+          if (value.isFinite) points.add((col: col, value: value));
+        }
+        double? step;
+        if (points.length >= 2) {
+          final first = points.first;
+          final last = points.last;
+          final span = last.col - first.col;
+          if (span > 0) step = (last.value - first.value) / span;
+        }
 
-    final targetValid = _validCell(tableData, r, c);
-    final targetCol = targetValid ? tableData.columns[c] : null;
-    if (targetCol == null) {
-      _editController.text = '';
-    } else if (targetCol.role == DTOColumnRole.text) {
-      _editController.text =
-          r < targetCol.textData.length ? targetCol.textData[r] : '';
-    } else {
-      final raw = r < targetCol.data.length ? targetCol.data[r] : double.nan;
-      _editController.text = raw.isNaN ? '' : formatNumber(raw);
-    }
-    _selectAllEditText();
-    // Force a real focus cycle. The next cell's editor reuses `_cellFocus`
-    // while it still holds primary focus; Flutter's FocusNode skips the
-    // keyboard-token handshake when focus never changes, so EditableText
-    // would mount without an input connection (typing silently dead until
-    // a click). Dropping focus here makes the re-request below a genuine
-    // focus change that opens the input connection.
-    _cellFocus.unfocus();
-    setState(() {
-      _editingRow = r;
-      _editingCol = c;
-    });
-    // Focus can be lost across the rebuild (commit disposes the old field
-    // before the new one mounts): re-assert focus + full selection
-    // post-frame so typing replaces the content immediately.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _cellFocus.requestFocus();
-      _selectAllEditText();
-    });
+        for (var col = extension.left; col <= extension.right; col++) {
+          final targetColumn = table.columns[col];
+          final targetIsText = targetColumn.role == DTOColumnRole.text;
+          if (step != null) {
+            final double value;
+            if (right) {
+              final anchor = points.last;
+              value = anchor.value + step * (col - anchor.col);
+            } else {
+              final anchor = points.first;
+              value = anchor.value - step * (anchor.col - col);
+            }
+            if (targetIsText) {
+              patches.add(
+                DTOCellPatch(
+                  row: BigInt.from(row),
+                  col: BigInt.from(col),
+                  numeric: double.nan,
+                  text: formatEditableNumber(value),
+                ),
+              );
+            } else {
+              patches.add(
+                DTOCellPatch(
+                  row: BigInt.from(row),
+                  col: BigInt.from(col),
+                  numeric: value,
+                  text: '',
+                ),
+              );
+            }
+            continue;
+          }
 
-    _scrollCellIntoView(r, c);
+          final sourceCol =
+              source.left +
+              _positiveMod(col - source.left, source.width);
+          final sourceColumn = table.columns[sourceCol];
+          if (targetIsText) {
+            final text = sourceColumn.role == DTOColumnRole.text
+                ? _rawTextAt(table, row, sourceCol)
+                : formatEditableNumber(_rawNumberAt(table, row, sourceCol));
+            patches.add(
+              DTOCellPatch(
+                row: BigInt.from(row),
+                col: BigInt.from(col),
+                numeric: double.nan,
+                text: text,
+              ),
+            );
+          } else {
+            final value = sourceColumn.role == DTOColumnRole.text
+                ? (tryParseLocalized(_rawTextAt(table, row, sourceCol)) ??
+                      double.nan)
+                : _rawNumberAt(table, row, sourceCol);
+            patches.add(
+              DTOCellPatch(
+                row: BigInt.from(row),
+                col: BigInt.from(col),
+                numeric: value,
+                text: '',
+              ),
+            );
+          }
+        }
+      }
+    }
+    if (patches.isEmpty) return;
+    final err = ProjectState.instance.commitTableCellsBatch(
+      table.id,
+      patches,
+    );
+    if (err != null) {
+      _snack('Fill failed: $err', error: true);
+      return;
+    }
+    final fullTop = math.min(source.top, extension.top);
+    final fullLeft = math.min(source.left, extension.left);
+    final fullBottom = math.max(source.bottom, extension.bottom);
+    final fullRight = math.max(source.right, extension.right);
+    _selection.selectSingle(fullTop, fullLeft);
+    _selection.extendTo(fullBottom, fullRight);
+    _gridFocus.requestFocus();
   }
 
-  /// Ensures the cell at `(row, col)` is visible in both vertical and
-  /// horizontal scroll views by jumping to the calculated pixel offset.
+  // ---------------------------------------------------------------------------
+  // Edit mode & focus handoff
+  // ---------------------------------------------------------------------------
+
+  void _enterEditMode(
+    DTODataTable table,
+    int row,
+    int col, {
+    String? initialText,
+  }) {
+    if (!ProjectState.instance.isTableEditable.value) return;
+    if (col < 0 || col >= table.columns.length || row < 0) return;
+    final colData = table.columns[col];
+    final String existing;
+    if (colData.role == DTOColumnRole.text) {
+      existing = row < colData.textData.length ? colData.textData[row] : '';
+    } else {
+      final raw = row < colData.data.length ? colData.data[row] : double.nan;
+      existing = formatEditableNumber(raw);
+    }
+    final text = initialText ?? existing;
+    _editController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    setState(() {
+      _editingRow = row;
+      _editingCol = col;
+      _editOriginalValue = existing;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_editingRow != row || _editingCol != col) return;
+      _editorFocus.requestFocus();
+      _editController.selection = TextSelection.collapsed(
+        offset: _editController.text.length,
+      );
+    });
+    _scrollCellIntoView(row, col);
+  }
+
+  /// Leaves Edit mode. Requests grid focus BEFORE clearing the editing cell in
+  /// setState so primaryFocus never transits through null/rootScope.
+  void _exitEditMode({required bool commit, bool restoreGridFocus = true}) {
+    final row = _editingRow;
+    final col = _editingCol;
+    if (row == null || col == null) {
+      if (restoreGridFocus) _gridFocus.requestFocus();
+      return;
+    }
+    final text = _editController.text;
+    final original = _editOriginalValue;
+    if (commit && text != original) {
+      final table = ProjectState.instance.activeTable.value;
+      if (table != null && row >= 0 && col >= 0 && col < table.columns.length) {
+        final err = ProjectState.instance.commitTableCell(
+          table.id,
+          row,
+          col,
+          text,
+        );
+        if (err != null) _snack('Edit failed: $err', error: true);
+      }
+    }
+    if (restoreGridFocus) _gridFocus.requestFocus();
+    if (!mounted) return;
+    setState(() {
+      _editingRow = null;
+      _editingCol = null;
+      _editOriginalValue = '';
+    });
+  }
+
+  void _enterEditOnActive({String? initialText}) {
+    final table = ProjectState.instance.activeTable.value;
+    if (table == null || table.columns.isEmpty) return;
+    if (!ProjectState.instance.isTableEditable.value) return;
+    final coord = _activeCoord(table);
+    if (_selection.kind != SelectionKind.cellRange ||
+        _selection.focus != coord) {
+      _selection.selectSingle(coord.row, coord.col);
+    }
+    _enterEditMode(table, coord.row, coord.col, initialText: initialText);
+  }
+
+  CellCoord _activeCoord(DTODataTable table) {
+    final current = _selection.activeCell ?? const CellCoord(0, 0);
+    final maxRows = _displayRowCount(table);
+    final maxCols = table.columns.length;
+    if (maxCols <= 0) return const CellCoord(0, 0);
+    return current.clamped(maxRows, maxCols);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Navigation helpers
+  // ---------------------------------------------------------------------------
+
+  void _moveBy(DTODataTable table, int dr, int dc, {required bool extend}) {
+    if (table.columns.isEmpty) return;
+    _selection.moveBy(
+      dr,
+      dc,
+      maxRows: _displayRowCount(table),
+      maxCols: table.columns.length,
+      extend: extend,
+    );
+  }
+
+  void _advanceTab(DTODataTable table, {required bool forward}) {
+    if (table.columns.isEmpty) return;
+    _selection.advanceTab(
+      forward: forward,
+      maxRows: _displayRowCount(table),
+      maxCols: table.columns.length,
+    );
+  }
+
+  void _advanceEnter(DTODataTable table, {required bool forward}) {
+    if (table.columns.isEmpty) return;
+    _selection.advanceEnter(
+      forward: forward,
+      maxRows: _displayRowCount(table),
+      maxCols: table.columns.length,
+    );
+  }
+
+  int _pageRows() {
+    if (_verticalController.hasClients) {
+      final viewport = _verticalController.position.viewportDimension;
+      if (viewport > 0) {
+        return math.max(1, (viewport / _rowHeight).floor() - 1);
+      }
+    }
+    return 10;
+  }
+
+  void _pageMove(
+    DTODataTable table, {
+    required bool down,
+    required bool extend,
+  }) {
+    if (table.columns.isEmpty) return;
+    final page = _pageRows();
+    final active = _activeCoord(table);
+    final dr = down ? page : -page;
+    final wanted = active.row + dr;
+    final maxRows = math.max(
+      _displayRowCount(table),
+      math.max(1, wanted + _trailingGhostRows + 1),
+    );
+    _selection.moveBy(
+      dr,
+      0,
+      maxRows: maxRows,
+      maxCols: table.columns.length,
+      extend: extend,
+    );
+  }
+
+  int _lastMaterializedRow(DTODataTable table) {
+    final rows = _rowCount(table);
+    return rows > 0 ? rows - 1 : 0;
+  }
+
+  void _jumpTo(DTODataTable table, int row, int col, {required bool extend}) {
+    if (table.columns.isEmpty) return;
+    final maxRow = math.max(0, _displayRowCount(table) - 1);
+    final r = row.clamp(0, maxRow);
+    final c = col.clamp(0, table.columns.length - 1);
+    if (extend) {
+      _selection.extendTo(r, c);
+    } else {
+      _selection.selectSingle(r, c);
+    }
+  }
+
+  void _clearSelectedCells(DTODataTable table) {
+    if (!ProjectState.instance.isTableEditable.value) return;
+    if (table.columns.isEmpty) return;
+    final materialized = _rowCount(table);
+    if (materialized <= 0) return;
+    final colCount = table.columns.length;
+    final limitRows = _selection.kind == SelectionKind.all
+        ? materialized
+        : _displayRowCount(table);
+    final range = _selection.effectiveRange(limitRows, colCount);
+    if (range == null) return;
+    if (range.top >= materialized) return;
+    final top = range.top;
+    final bottom = math.min(range.bottom, materialized - 1);
+    final left = range.left.clamp(0, colCount - 1);
+    final right = range.right.clamp(0, colCount - 1);
+    if (top > bottom || left > right) return;
+    final err = ProjectState.instance.clearTableCellsRange(
+      table.id,
+      top,
+      bottom,
+      left,
+      right,
+    );
+    if (err != null) _snack('Clear failed: $err', error: true);
+  }
+
+  void _selectAllCells(DTODataTable table) {
+    final rows = _rowCount(table);
+    final cols = table.columns.length;
+    if (rows <= 0 || cols <= 0) return;
+    _selection.selectAll(rows, cols);
+  }
+
+  /// Ensures the active cell is visible in both scroll views.
+  void _scheduleSelectionIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final active = _selection.activeCell;
+      if (active == null) return;
+      _scrollCellIntoView(active.row, active.col);
+    });
+  }
+
   void _scrollCellIntoView(int row, int col) {
     if (_verticalController.hasClients) {
-      final viewportHeight = _verticalController.position.viewportDimension;
-      final currentOffset = _verticalController.offset;
+      final position = _verticalController.position;
+      final viewportHeight = position.viewportDimension;
+      final currentOffset = position.pixels;
       final cellTop = row * _rowHeight;
       final cellBottom = cellTop + _rowHeight;
-      // Only jump when the target cell is outside the visible window.
       if (cellTop < currentOffset) {
         _verticalController.jumpTo(
-            cellTop.clamp(0.0, _verticalController.position.maxScrollExtent));
+          cellTop.clamp(0.0, position.maxScrollExtent),
+        );
       } else if (cellBottom > currentOffset + viewportHeight) {
         _verticalController.jumpTo(
-            (cellBottom - viewportHeight)
-                .clamp(0.0, _verticalController.position.maxScrollExtent));
+          (cellBottom - viewportHeight).clamp(0.0, position.maxScrollExtent),
+        );
       }
     }
     if (_horizontalController.hasClients) {
-      final viewportWidth = _horizontalController.position.viewportDimension;
-      final currentOffsetX = _horizontalController.offset;
-      // Column pixel position (skip the index column which is not scrolled).
-      final cellLeft = col * _dataColWidth;
-      final cellRight = cellLeft + _dataColWidth;
+      final position = _horizontalController.position;
+      final viewportWidth = position.viewportDimension;
+      final currentOffsetX = position.pixels;
+      final table = ProjectState.instance.activeTable.value;
+      final colWidth = table != null && col >= 0 && col < table.columns.length
+          ? _colWidth(table, col)
+          : _dataColWidth;
+      final cellLeft = table != null && col >= 0 && col < table.columns.length
+          ? _columnLeft(table, col)
+          : col * _dataColWidth;
+      final cellRight = cellLeft + colWidth;
       if (cellLeft < currentOffsetX) {
         _horizontalController.jumpTo(
-            cellLeft.clamp(0.0, _horizontalController.position.maxScrollExtent));
-      } else if (cellRight > currentOffsetX + viewportWidth - _indexColWidth) {
+          cellLeft.clamp(0.0, position.maxScrollExtent),
+        );
+      } else if (cellRight > currentOffsetX + viewportWidth) {
         _horizontalController.jumpTo(
-            (cellRight - viewportWidth + _indexColWidth)
-                .clamp(0.0, _horizontalController.position.maxScrollExtent));
+          (cellRight - viewportWidth).clamp(0.0, position.maxScrollExtent),
+        );
       }
     }
   }
 
-  /// Selects the whole edit buffer (type-to-replace behavior).
-  void _selectAllEditText() {
-    _editController.selection = TextSelection(
-        baseOffset: 0, extentOffset: _editController.text.length);
+  // ---------------------------------------------------------------------------
+  // Keyboard routing
+  // ---------------------------------------------------------------------------
+
+  bool _isGridEventContext() {
+    if (!mounted) return false;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return false;
+    if (primary == _gridFocus || primary == _editorFocus) return true;
+    return primary.ancestors.any(
+      (ancestor) => ancestor == _gridFocus || ancestor == _editorFocus,
+    );
+  }
+
+  static bool _isPrintableChar(String ch) {
+    if (ch.isEmpty) return false;
+    for (final rune in ch.runes) {
+      if (rune < 0x20 || rune == 0x7f) return false;
+    }
+    return true;
+  }
+
+  static bool _isNumericInputChar(String ch) {
+    if (ch.length != 1) return false;
+    return '0123456789-+.,eE'.contains(ch);
+  }
+
+  KeyEventResult _handleGridKeyEvent(FocusNode node, KeyEvent event) {
+    if (!_isGridEventContext()) return KeyEventResult.ignored;
+    if (_valueBarFocus.hasFocus) return KeyEventResult.ignored;
+
+    if (_renamingCol != null) {
+      if (event is KeyDownEvent) {
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.escape) {
+          _cancelRename();
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.tab) {
+          final table = ProjectState.instance.activeTable.value;
+          final col = _renamingCol;
+          if (table != null &&
+              col != null &&
+              col >= 0 &&
+              col < table.columns.length) {
+            _commitRename(table, col, _renameController.text);
+          } else {
+            _cancelRename();
+          }
+          return KeyEventResult.handled;
+        }
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+
+    final table = ProjectState.instance.activeTable.value;
+    final isEditing = _isEditing;
+    final hk = HardwareKeyboard.instance;
+    final ctrl = hk.isControlPressed || hk.isMetaPressed;
+    final alt = hk.isAltPressed;
+    final shift = hk.isShiftPressed;
+    final key = event.logicalKey;
+
+    if (ctrl) {
+      if (isEditing) return KeyEventResult.ignored;
+      if (alt) return KeyEventResult.ignored;
+      if (table == null || table.columns.isEmpty) {
+        return KeyEventResult.ignored;
+      }
+      if (key == LogicalKeyboardKey.keyA) {
+        _selectAllCells(table);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyC && !shift) {
+        _handleCopy();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyX && !shift) {
+        _handleCut();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyV && !shift) {
+        _handlePaste();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.home) {
+        _jumpTo(table, 0, 0, extend: shift);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.end) {
+        _jumpTo(
+          table,
+          _lastMaterializedRow(table),
+          table.columns.length - 1,
+          extend: shift,
+        );
+        return KeyEventResult.handled;
+      }
+      // Let MainLayout / TextField handle every other Ctrl chord
+      // (Ctrl+Z/Y/S/F/H/O/N/E/…).
+      return KeyEventResult.ignored;
+    }
+
+    if (key == LogicalKeyboardKey.escape) {
+      if (isEditing) {
+        _exitEditMode(commit: false);
+      } else {
+        _selection.collapseToAnchor();
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.f2) {
+      if (!isEditing && ProjectState.instance.isTableEditable.value) {
+        _enterEditOnActive();
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.tab) {
+      if (isEditing) {
+        _exitEditMode(commit: true);
+      }
+      if (table != null && table.columns.isNotEmpty) {
+        _advanceTab(table, forward: !shift);
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (isEditing) {
+        _exitEditMode(commit: true);
+      }
+      if (table != null && table.columns.isNotEmpty) {
+        _advanceEnter(table, forward: !shift);
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
+      if (isEditing) {
+        if (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.arrowRight) {
+          // Let the text field move its caret.
+          return KeyEventResult.ignored;
+        }
+        _exitEditMode(commit: true);
+        if (table != null && table.columns.isNotEmpty) {
+          final dr = key == LogicalKeyboardKey.arrowUp ? -1 : 1;
+          _moveBy(table, dr, 0, extend: shift);
+        }
+        return KeyEventResult.handled;
+      }
+      if (table != null && table.columns.isNotEmpty) {
+        int dr = 0;
+        int dc = 0;
+        if (key == LogicalKeyboardKey.arrowUp) dr = -1;
+        if (key == LogicalKeyboardKey.arrowDown) dr = 1;
+        if (key == LogicalKeyboardKey.arrowLeft) dc = -1;
+        if (key == LogicalKeyboardKey.arrowRight) dc = 1;
+        _moveBy(table, dr, dc, extend: shift);
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.home) {
+      if (isEditing) return KeyEventResult.ignored;
+      if (table != null && table.columns.isNotEmpty) {
+        final active = _activeCoord(table);
+        _jumpTo(table, active.row, 0, extend: shift);
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.end) {
+      if (isEditing) return KeyEventResult.ignored;
+      if (table != null && table.columns.isNotEmpty) {
+        final active = _activeCoord(table);
+        _jumpTo(table, active.row, table.columns.length - 1, extend: shift);
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.pageUp ||
+        key == LogicalKeyboardKey.pageDown) {
+      if (isEditing) return KeyEventResult.ignored;
+      if (table != null && table.columns.isNotEmpty) {
+        _pageMove(
+          table,
+          down: key == LogicalKeyboardKey.pageDown,
+          extend: shift,
+        );
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.delete) {
+      if (isEditing) return KeyEventResult.ignored;
+      if (table != null) _clearSelectedCells(table);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.backspace) {
+      if (isEditing) return KeyEventResult.ignored;
+      if (table != null && table.columns.isNotEmpty) {
+        _enterEditOnActive(initialText: '');
+      }
+      return KeyEventResult.handled;
+    }
+
+    // Type-to-replace: printable characters in Navigation mode start editing
+    // with that character. Numeric columns only accept numeric glyphs so
+    // shortcuts such as `?` (Shift+/) still reach MainLayout.
+    if (event is KeyDownEvent && !alt) {
+      final ch = event.character;
+      if (ch != null &&
+          _isPrintableChar(ch) &&
+          table != null &&
+          table.columns.isNotEmpty) {
+        final col = _activeCoord(table).col;
+        final isTextColumn = table.columns[col].role == DTOColumnRole.text;
+        if (isTextColumn || _isNumericInputChar(ch)) {
+          if (ProjectState.instance.isTableEditable.value) {
+            _enterEditOnActive(initialText: ch);
+          }
+          return KeyEventResult.handled;
+        }
+      }
+    }
+
+    return KeyEventResult.ignored;
   }
 
   // ---------------------------------------------------------------------------
-  // Selection helpers
+  // Mouse selection & drag behavior
   // ---------------------------------------------------------------------------
 
-  void _selectAll(int rowCount, int colCount) {
-    setState(() {
-      _selectedRows.addAll(List.generate(rowCount, (i) => i));
-      _selectedCols.addAll(List.generate(colCount, (i) => i));
-    });
+  void _handleCellPointerDown(
+    DTODataTable tableData,
+    int row,
+    int col,
+    PointerDownEvent event,
+  ) {
+    if (_isEditing && _editingRow == row && _editingCol == col) return;
+    if ((event.buttons & kSecondaryButton) != 0) {
+      _isDraggingCells = false;
+      _rowDragAnchor = null;
+      _colDragAnchor = null;
+      if (_isEditing) _exitEditMode(commit: true);
+      if (_renamingCol != null) {
+        _commitRename(tableData, _renamingCol!, _renameController.text);
+      }
+      _gridFocus.requestFocus();
+      final range = _selection.effectiveRange(
+        _displayRowCount(tableData),
+        tableData.columns.length,
+      );
+      final insideSelection = range != null && range.contains(row, col);
+      if (!insideSelection) _selection.selectSingle(row, col);
+      _showCellMenu(event.position, tableData, row, col);
+      return;
+    }
+    if ((event.buttons & kPrimaryButton) == 0) return;
+    final isDoubleClick =
+        _lastCellClickRow == row &&
+        _lastCellClickCol == col &&
+        event.timeStamp >= _lastCellClickTime &&
+        event.timeStamp - _lastCellClickTime <= _doubleClickWindow;
+    _lastCellClickRow = row;
+    _lastCellClickCol = col;
+    _lastCellClickTime = event.timeStamp;
+    if (isDoubleClick) {
+      _isDraggingCells = false;
+      _rowDragAnchor = null;
+      _colDragAnchor = null;
+      _handleCellDoubleTap(tableData, row, col);
+      return;
+    }
+    _handleCellTap(tableData, row, col);
+    _rowDragAnchor = null;
+    _colDragAnchor = null;
+    _isDraggingCells = true;
   }
 
-  void _startRowSelection(int rowIndex) {
-    setState(() {
-      _selectedRows.clear();
-      _selectedCols.clear();
-      _selectedRows.add(rowIndex);
-    });
+  void _handleCellTap(DTODataTable tableData, int row, int col) {
+    if (_isEditing && _editingRow == row && _editingCol == col) return;
+    if (_isEditing) _exitEditMode(commit: true);
+    if (_renamingCol != null) {
+      _commitRename(tableData, _renamingCol!, _renameController.text);
+    }
+    _gridFocus.requestFocus();
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    if (shift && _selection.anchor != null) {
+      _selection.extendTo(row, col);
+    } else {
+      _selection.selectSingle(row, col);
+    }
+    _scrollCellIntoView(row, col);
   }
 
-  void _continueRowSelection(int rowIndex) {
-    if (_isMouseDown) setState(() => _selectedRows.add(rowIndex));
+  void _handleCellDoubleTap(DTODataTable tableData, int row, int col) {
+    if (!ProjectState.instance.isTableEditable.value) return;
+    if (_isEditing) {
+      if (_editingRow == row && _editingCol == col) return;
+      _exitEditMode(commit: true);
+    }
+    _gridFocus.requestFocus();
+    _selection.selectSingle(row, col);
+    _enterEditMode(tableData, row, col);
   }
 
-  void _startColSelection(int colIndex) {
-    setState(() {
-      _selectedRows.clear();
-      _selectedCols.clear();
-      _selectedCols.add(colIndex);
-    });
+  void _handlePanelPointerMove(PointerMoveEvent event) {
+    if (_fillDragSource != null) {
+      _updateFillPreview(event.position);
+      return;
+    }
+    if (!_isDraggingCells && _rowDragAnchor == null && _colDragAnchor == null) {
+      return;
+    }
+    final table = ProjectState.instance.activeTable.value;
+    if (table == null || table.columns.isEmpty) return;
+    final box =
+        _dataViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    final local = box.globalToLocal(event.position);
+    final size = box.size;
+    // The keyed box wraps the visible horizontal viewport (header + rows),
+    // so local.dx is viewport-relative; local.dy includes the sticky header.
+    final dataDy = local.dy - (_headerHeight + 1.0);
+    final dataHeight = math.max(0.0, size.height - (_headerHeight + 1.0));
+
+    if (_rowDragAnchor != null) {
+      _autoScrollVerticalForDrag(dataDy, dataHeight);
+      final verticalOffset = _verticalController.hasClients
+          ? _verticalController.offset
+          : 0.0;
+      final displayRows = _displayRowCount(table);
+      final row = ((dataDy + verticalOffset) / _rowHeight)
+          .floor()
+          .clamp(0, math.max(0, displayRows - 1))
+          .toInt();
+      _selection.extendRowsTo(row);
+      return;
+    }
+    if (_colDragAnchor != null) {
+      _autoScrollHorizontalForDrag(local.dx, size.width);
+      final horizontalOffset = _horizontalController.hasClients
+          ? _horizontalController.offset
+          : 0.0;
+      final col = _columnAtContentX(table, local.dx + horizontalOffset);
+      _selection.extendColumnsTo(col);
+      ProjectState.instance.selectColumn(table.id, col);
+      return;
+    }
+
+    _autoScrollVerticalForDrag(dataDy, dataHeight);
+    _autoScrollHorizontalForDrag(local.dx, size.width);
+
+    final verticalOffset = _verticalController.hasClients
+        ? _verticalController.offset
+        : 0.0;
+    final horizontalOffset = _horizontalController.hasClients
+        ? _horizontalController.offset
+        : 0.0;
+    final displayRows = _displayRowCount(table);
+    final row = ((dataDy + verticalOffset) / _rowHeight)
+        .floor()
+        .clamp(0, math.max(0, displayRows - 1))
+        .toInt();
+    final col = _columnAtContentX(table, local.dx + horizontalOffset);
+    _selection.extendTo(row, col);
   }
 
-  void _continueColSelection(int colIndex) {
-    if (_isMouseDown) setState(() => _selectedCols.add(colIndex));
+  void _autoScrollVerticalForDrag(double dataDy, double dataHeight) {
+    if (!_verticalController.hasClients) return;
+    final position = _verticalController.position;
+    double? target;
+    if (dataDy < _rowHeight * 0.75 && position.pixels > 0) {
+      target = position.pixels - _rowHeight;
+    } else if (dataDy > dataHeight - _rowHeight * 0.75 &&
+        position.pixels < position.maxScrollExtent) {
+      target = position.pixels + _rowHeight;
+    }
+    if (target != null) {
+      _verticalController.jumpTo(target.clamp(0.0, position.maxScrollExtent));
+    }
+  }
+
+  void _autoScrollHorizontalForDrag(double dx, double width) {
+    if (!_horizontalController.hasClients) return;
+    final position = _horizontalController.position;
+    double? target;
+    if (dx < 24 && position.pixels > 0) {
+      target = position.pixels - _dataColWidth * 0.5;
+    } else if (dx > width - 24 && position.pixels < position.maxScrollExtent) {
+      target = position.pixels + _dataColWidth * 0.5;
+    }
+    if (target != null) {
+      _horizontalController.jumpTo(target.clamp(0.0, position.maxScrollExtent));
+    }
+  }
+
+  void _endPointerDrag() {
+    final source = _fillDragSource;
+    final extension = _fillPreviewRange;
+    final hadFill = source != null || extension != null;
+    _isDraggingCells = false;
+    _rowDragAnchor = null;
+    _colDragAnchor = null;
+    _fillDragSource = null;
+    _fillPreviewRange = null;
+    if (hadFill && mounted) setState(() {});
+    if (source != null && extension != null) _commitFill(source, extension);
+  }
+
+  void _cancelPointerDrag() {
+    final hadFill = _fillDragSource != null || _fillPreviewRange != null;
+    _isDraggingCells = false;
+    _rowDragAnchor = null;
+    _colDragAnchor = null;
+    _fillDragSource = null;
+    _fillPreviewRange = null;
+    if (hadFill && mounted) setState(() {});
   }
 
   // ---------------------------------------------------------------------------
@@ -304,67 +1677,113 @@ class _DataTablePanelState extends State<DataTablePanel> {
   @override
   Widget build(BuildContext context) {
     return Listener(
-      onPointerDown: (_) => _isMouseDown = true,
-      onPointerUp: (_) => _isMouseDown = false,
-      onPointerCancel: (_) => _isMouseDown = false,
-      child: GestureDetector(
-        onTap: () => _tableFocus.requestFocus(),
-        child: Focus(
-          focusNode: _tableFocus,
-          onKeyEvent: (node, event) {
-            // Ctrl+V paste
-            if (event is KeyDownEvent &&
-                event.logicalKey == LogicalKeyboardKey.keyV &&
-                HardwareKeyboard.instance.isControlPressed) {
-              _handlePaste();
-              return KeyEventResult.handled;
-            }
-            // TAB / Shift+TAB cell walk (edit mode only, so field-local
-            // focus traversal elsewhere is unaffected).
-            if (event is KeyDownEvent &&
-                event.logicalKey == LogicalKeyboardKey.tab &&
-                ProjectState.instance.isTableEditable.value) {
-              _moveCellFocus(
-                forward: !HardwareKeyboard.instance.isShiftPressed,
-              );
-              return KeyEventResult.handled;
-            }
-            // Enter: commit and advance one row down, same column.
-            if (event is KeyDownEvent &&
-                event.logicalKey == LogicalKeyboardKey.enter &&
-                _editingRow != null &&
-                _editingCol != null &&
-                ProjectState.instance.isTableEditable.value) {
-              _moveCellFocus(forward: true, down: true);
-              return KeyEventResult.handled;
-            }
-            return KeyEventResult.ignored;
+      onPointerMove: _handlePanelPointerMove,
+      onPointerUp: (_) => _endPointerDrag(),
+      onPointerCancel: (_) => _cancelPointerDrag(),
+      child: FocusScope(
+        node: _tableFocusScope,
+        child: Actions(
+          actions: <Type, Action<Intent>>{
+            NextFocusIntent: _DoNothingFocusAction(),
+            PreviousFocusIntent: _DoNothingFocusAction(),
           },
-          child: ValueListenableBuilder<DTODataTable?>(
-            valueListenable: ProjectState.instance.activeTable,
-            builder: (context, tableData, child) {
-              if (tableData == null) {
-                return Center(
-                  child: Text(
-                    'No table selected.',
-                    style: TextStyle(color: PrimeTheme.textSecondary),
+          child: Focus(
+            focusNode: _gridFocus,
+            onKeyEvent: _handleGridKeyEvent,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () {
+                if (_renamingCol == null &&
+                    !_isEditing &&
+                    !_valueBarFocus.hasFocus) {
+                  _gridFocus.requestFocus();
+                }
+              },
+              child: ValueListenableBuilder<DTODataTable?>(
+                valueListenable: ProjectState.instance.activeTable,
+                builder: (context, tableData, child) {
+                  if (tableData == null) {
+                    return Center(
+                      child: Text(
+                        'No table selected.',
+                        style: TextStyle(color: PrimeTheme.textSecondary),
+                      ),
+                    );
+                  }
+                  return ValueListenableBuilder<bool>(
+                    valueListenable: ProjectState.instance.isTableEditable,
+                    builder: (context, isEditable, child) {
+                      return _buildGrid(tableData, isEditable);
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGrid(DTODataTable tableData, bool isEditable) {
+    final int materializedRows = _rowCount(tableData);
+    final int colCount = tableData.columns.length;
+    final int displayRowCount = _displayRowCount(tableData);
+    final rangeRowCount = _selection.kind == SelectionKind.all
+        ? materializedRows
+        : displayRowCount;
+    final selectionRange = _selection.effectiveRange(rangeRowCount, colCount);
+    final activeCell =
+        _selection.kind == SelectionKind.cellRange ||
+            _selection.kind == SelectionKind.all
+        ? _selection.activeCell
+        : null;
+
+    return Container(
+      color: PrimeTheme.panelBackground,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildValueBar(tableData, isEditable, selectionRange, activeCell),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Fixed left `#` row-index gutter: sticky top header + virtual rows.
+                SizedBox(
+                  width: _indexColWidth,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildFixedHeaderCell('#', materializedRows, colCount),
+                      _buildHeaderDivider(),
+                      Expanded(
+                        child: ListView.builder(
+                          controller: _gutterController,
+                          itemExtent: _rowHeight,
+                          addAutomaticKeepAlives: false,
+                          addRepaintBoundaries: true,
+                          itemCount: displayRowCount,
+                          itemBuilder: (context, rowIndex) {
+                            final isRowSelected = _selection.isRowSelected(
+                              rowIndex,
+                            );
+                            return _buildRowIndexCell(
+                              tableData,
+                              rowIndex,
+                              isRowSelected,
+                              rowIndex >= materializedRows,
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                );
-              }
-
-              final int rowCount = _rowCount(tableData);
-              final int colCount = tableData.columns.length;
-
-              // Empty state: show hint
-              if (rowCount == 0) {
-                return _buildEmptyState(tableData, colCount);
-              }
-
-              return ValueListenableBuilder<bool>(
-                valueListenable: ProjectState.instance.isTableEditable,
-                builder: (context, isEditable, child) {
-                  return Container(
-                    color: PrimeTheme.panelBackground,
+                ),
+                // Horizontally scrollable data columns with sticky header row.
+                Expanded(
+                  child: SizedBox(
+                    key: _dataViewportKey,
                     child: Scrollbar(
                       controller: _horizontalController,
                       thumbVisibility: true,
@@ -372,56 +1791,30 @@ class _DataTablePanelState extends State<DataTablePanel> {
                         controller: _horizontalController,
                         scrollDirection: Axis.horizontal,
                         child: SizedBox(
-                          width: _indexColWidth +
-                              (colCount * _dataColWidth) +
-                              _addColWidth,
+                          width: _columnsTotalWidth(tableData),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _buildHeaderRow(tableData, rowCount, colCount),
-                              Divider(
-                                  height: 1,
-                                  thickness: 1,
-                                  color: PrimeTheme.borderSide),
+                              _buildHeaderRow(tableData, colCount),
+                              _buildHeaderDivider(),
                               Expanded(
                                 child: Scrollbar(
                                   controller: _verticalController,
                                   thumbVisibility: true,
                                   child: ListView.builder(
                                     controller: _verticalController,
-                                    // O(1) virtualization: fixed row height
-                                    // engages RenderSliverFixedExtentList,
-                                    // eliminating per-row layout measurement
-                                    // during fling scrolls through 10k+ rows.
                                     itemExtent: _rowHeight,
-                                    // Scroll smoothness: no keep-alives, but
-                                    // repaint boundaries per row.
                                     addAutomaticKeepAlives: false,
                                     addRepaintBoundaries: true,
-                                    itemCount: rowCount,
+                                    itemCount: displayRowCount,
                                     itemBuilder: (context, rowIndex) {
-                                      final isRowSelected =
-                                          _selectedRows.contains(rowIndex);
-                                      return Container(
-                                        decoration: BoxDecoration(
-                                          border: Border(
-                                            bottom: BorderSide(
-                                              color: PrimeTheme.borderSide
-                                                  .withValues(alpha: 0.5),
-                                            ),
-                                          ),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            _buildRowIndexCell(
-                                                rowIndex, isRowSelected),
-                                            for (int ci = 0;
-                                                ci < colCount;
-                                                ci++)
-                                              _buildDataCell(tableData,
-                                                  rowIndex, ci, isEditable, isRowSelected),
-                                          ],
-                                        ),
+                                      return _buildDataRow(
+                                        tableData,
+                                        rowIndex,
+                                        colCount,
+                                        isEditable,
+                                        selectionRange,
+                                        activeCell,
                                       );
                                     },
                                   ),
@@ -432,71 +1825,100 @@ class _DataTablePanelState extends State<DataTablePanel> {
                         ),
                       ),
                     ),
-                  );
-                },
-              );
-            },
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+          _buildHeaderDivider(),
+          _buildStatsFooter(tableData),
+        ],
       ),
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Empty state widget
-  // ---------------------------------------------------------------------------
+  Widget _buildValueBar(
+    DTODataTable tableData,
+    bool isEditable,
+    CellRange? selectionRange,
+    CellCoord? activeCell,
+  ) {
+    final colCount = tableData.columns.length;
+    var badge = '';
+    if (colCount > 0) {
+      if (selectionRange != null && selectionRange.cellCount > 1) {
+        badge = '${selectionRange.height}×${selectionRange.width} selected';
+      } else if (activeCell != null) {
+        final coord = activeCell.clamped(_displayRowCount(tableData), colCount);
+        final column = tableData.columns[coord.col];
+        badge =
+            'R${coord.row + 1} · ${column.name} [${_roleBadge(column.role)}]';
+      }
+    }
 
-  Widget _buildEmptyState(DTODataTable tableData, int colCount) {
     return Container(
-      color: PrimeTheme.panelBackground,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      key: const ValueKey('table-value-bar'),
+      height: _valueBarHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 8.0),
+      decoration: BoxDecoration(
+        color: PrimeTheme.backgroundDark.withValues(alpha: 0.35),
+        border: Border(
+          bottom: BorderSide(
+            color: PrimeTheme.borderSide.withValues(alpha: 0.5),
+          ),
+        ),
+      ),
+      child: Row(
         children: [
-          // Keep the header visible even when empty
-          Container(
-            color: PrimeTheme.backgroundDark.withValues(alpha: 0.5),
-            padding: const EdgeInsets.symmetric(vertical: 8.0),
-            child: Row(
-              children: [
-                _buildFixedHeaderCell('#', _indexColWidth, 0, colCount),
-                for (int i = 0; i < colCount; i++)
-                  _buildInteractiveHeaderCell(tableData, i, _dataColWidth),
-                _buildAddColumnButton(tableData),
-              ],
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 190),
+            child: Text(
+              badge,
+              key: const ValueKey('table-value-bar-badge'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: PrimeTheme.textSecondary,
+              ),
             ),
           ),
-          Divider(height: 1, thickness: 1, color: PrimeTheme.borderSide),
-          // Hint area
+          const SizedBox(width: 8),
           Expanded(
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.content_paste_rounded,
-                    size: 36,
-                    color: PrimeTheme.textSecondary.withValues(alpha: 0.35),
+            child: Listener(
+              onPointerDown: (_) {
+                if (_isEditing) _exitEditMode(commit: true);
+                final renaming = _renamingCol;
+                if (renaming != null) {
+                  final table = ProjectState.instance.activeTable.value;
+                  if (table != null) {
+                    _commitRename(table, renaming, _renameController.text);
+                  }
+                }
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  _valueBarFocus.requestFocus();
+                });
+              },
+              child: TextField(
+                key: const ValueKey('table-value-bar-field'),
+                controller: _valueBarController,
+                focusNode: _valueBarFocus,
+                readOnly: !isEditable,
+                style: TextStyle(fontSize: 12, color: PrimeTheme.textPrimary),
+                decoration: InputDecoration(
+                  isDense: true,
+                  isCollapsed: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 6.0),
+                  hintText: 'Active cell value',
+                  hintStyle: TextStyle(
+                    fontSize: 12,
+                    color: PrimeTheme.textSecondary.withValues(alpha: 0.5),
                   ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Paste data to begin',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: PrimeTheme.textSecondary.withValues(alpha: 0.6),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Ctrl + V',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: PrimeTheme.primaryAccent.withValues(alpha: 0.55),
-                      fontFamily: 'monospace',
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                ],
+                  border: InputBorder.none,
+                ),
+                onSubmitted: (_) => _commitValueBar(),
               ),
             ),
           ),
@@ -505,19 +1927,72 @@ class _DataTablePanelState extends State<DataTablePanel> {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Header widgets
-  // ---------------------------------------------------------------------------
-
-  Widget _buildHeaderRow(DTODataTable tableData, int rowCount, int colCount) {
+  Widget _buildStatsFooter(DTODataTable tableData) {
+    final range = _materializedSelectionRange(tableData);
+    String? statsText;
+    if (range != null && range.cellCount > 1) {
+      var count = 0;
+      var sum = 0.0;
+      double? minValue;
+      double? maxValue;
+      for (var row = range.top; row <= range.bottom; row++) {
+        for (var col = range.left; col <= range.right; col++) {
+          final column = tableData.columns[col];
+          if (column.role == DTOColumnRole.text) continue;
+          if (row >= column.data.length) continue;
+          final value = column.data[row];
+          if (!value.isFinite) continue;
+          count++;
+          sum += value;
+          if (minValue == null || value < minValue) minValue = value;
+          if (maxValue == null || value > maxValue) maxValue = value;
+        }
+      }
+      if (count > 0) {
+        statsText =
+            'Count: $count · Sum: ${formatTableCell(sum)} · '
+            'Mean: ${formatTableCell(sum / count)} · '
+            'Min: ${formatTableCell(minValue!)} · '
+            'Max: ${formatTableCell(maxValue!)}';
+      }
+    }
+    final text =
+        statsText ??
+        'Arrows/Tab navigate · F2/Double-click edit · Del clear · '
+            'Backspace replace · Ctrl+C/V';
     return Container(
+      key: const ValueKey('table-stats-footer'),
+      height: _statsFooterHeight,
+      alignment: Alignment.centerLeft,
+      padding: const EdgeInsets.symmetric(horizontal: 8.0),
+      decoration: BoxDecoration(
+        color: PrimeTheme.backgroundDark.withValues(alpha: 0.35),
+        border: Border(
+          top: BorderSide(color: PrimeTheme.borderSide.withValues(alpha: 0.5)),
+        ),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(fontSize: 10, color: PrimeTheme.textSecondary),
+      ),
+    );
+  }
+
+  Widget _buildHeaderDivider() {
+    return SizedBox(height: 1, child: ColoredBox(color: PrimeTheme.borderSide));
+  }
+
+  Widget _buildHeaderRow(DTODataTable tableData, int colCount) {
+    return Container(
+      height: _headerHeight,
       color: PrimeTheme.backgroundDark.withValues(alpha: 0.5),
-      padding: const EdgeInsets.symmetric(vertical: 8.0),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildFixedHeaderCell('#', _indexColWidth, rowCount, colCount),
           for (int i = 0; i < colCount; i++)
-            _buildInteractiveHeaderCell(tableData, i, _dataColWidth),
+            _buildInteractiveHeaderCell(tableData, i, _colWidth(tableData, i)),
           _buildAddColumnButton(tableData),
         ],
       ),
@@ -529,14 +2004,14 @@ class _DataTablePanelState extends State<DataTablePanel> {
       message: 'Add column',
       child: SizedBox(
         width: _addColWidth,
+        height: _headerHeight,
         child: InkWell(
           onTap: () => _showAddColumnDialog(tableData),
           borderRadius: BorderRadius.circular(4),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6.0),
             child: Center(
-              child:
-                  Icon(Icons.add, size: 16, color: PrimeTheme.textSecondary),
+              child: Icon(Icons.add, size: 16, color: PrimeTheme.textSecondary),
             ),
           ),
         ),
@@ -544,7 +2019,10 @@ class _DataTablePanelState extends State<DataTablePanel> {
     );
   }
 
-  Future<void> _showAddColumnDialog(DTODataTable tableData) async {
+  Future<void> _showAddColumnDialog(
+    DTODataTable tableData, {
+    int? insertAt,
+  }) async {
     String name = 'Col ${tableData.columns.length + 1}';
     DTOColumnRole role = tableData.columns.any((c) => c.role == DTOColumnRole.x)
         ? DTOColumnRole.y
@@ -559,7 +2037,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
             side: BorderSide(color: PrimeTheme.borderSide),
           ),
           title: Text(
-            'Add column',
+            insertAt == null ? 'Add column' : 'Insert column',
             style: TextStyle(fontSize: 14, color: PrimeTheme.textPrimary),
           ),
           content: StatefulBuilder(
@@ -595,9 +2073,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
                         fillColor: PrimeTheme.searchBarBackground,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(4),
-                          borderSide: BorderSide(
-                            color: PrimeTheme.borderSide,
-                          ),
+                          borderSide: BorderSide(color: PrimeTheme.borderSide),
                         ),
                       ),
                       onChanged: (v) => name = v,
@@ -637,32 +2113,51 @@ class _DataTablePanelState extends State<DataTablePanel> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Add'),
+              child: Text(insertAt == null ? 'Add' : 'Insert'),
             ),
           ],
         );
       },
     );
     if (result != true || !mounted) return;
-    final err = ProjectState.instance.addTableColumn(
-      tableData.id,
-      name,
-      role,
-    );
-    if (err != null) _snack('Add column failed: $err', error: true);
+    final String? err;
+    if (insertAt == null) {
+      err = ProjectState.instance.addTableColumn(tableData.id, name, role);
+    } else {
+      err = ProjectState.instance.insertTableColumnAt(
+        tableData.id,
+        insertAt,
+        name,
+        role,
+      );
+    }
+    if (err != null) {
+      _snack(
+        insertAt == null
+            ? 'Add column failed: $err'
+            : 'Insert column failed: $err',
+        error: true,
+      );
+    }
   }
 
-  Widget _buildFixedHeaderCell(
-      String text, double width, int rowCount, int colCount) {
+  Widget _buildFixedHeaderCell(String text, int rowCount, int colCount) {
     return GestureDetector(
-      onTap: () => _selectAll(rowCount, colCount),
+      key: const ValueKey('table-select-all'),
+      onTap: () {
+        _gridFocus.requestFocus();
+        _selection.selectAll(rowCount, colCount);
+      },
       child: Container(
-        width: width,
-        padding: const EdgeInsets.symmetric(horizontal: 12.0),
+        width: _indexColWidth,
+        height: _headerHeight,
         alignment: Alignment.center,
         decoration: BoxDecoration(
+          color: PrimeTheme.backgroundDark.withValues(alpha: 0.5),
           border: Border(
-            right: BorderSide(color: PrimeTheme.borderSide.withValues(alpha: 0.5)),
+            right: BorderSide(
+              color: PrimeTheme.borderSide.withValues(alpha: 0.5),
+            ),
           ),
         ),
         child: Text(
@@ -678,9 +2173,15 @@ class _DataTablePanelState extends State<DataTablePanel> {
   }
 
   Widget _buildInteractiveHeaderCell(
-      DTODataTable tableData, int columnIndex, double width) {
+    DTODataTable tableData,
+    int columnIndex,
+    double width,
+  ) {
     final col = tableData.columns[columnIndex];
-    final isColSelected = _selectedCols.contains(columnIndex);
+    final isColSelected =
+        _selection.kind == SelectionKind.columns &&
+            _selection.isColumnSelected(columnIndex) ||
+        _selection.kind == SelectionKind.all;
     final isRenaming = _renamingCol == columnIndex;
 
     Color roleColor = PrimeTheme.textPrimary;
@@ -703,91 +2204,190 @@ class _DataTablePanelState extends State<DataTablePanel> {
     }
 
     return Container(
+      key: ValueKey('table-col-header-$columnIndex'),
       width: width,
+      height: _headerHeight,
       decoration: BoxDecoration(
         color: isColSelected
             ? PrimeTheme.primaryAccent.withValues(alpha: 0.2)
             : Colors.transparent,
         border: Border(
-          right: BorderSide(color: PrimeTheme.borderSide.withValues(alpha: 0.5)),
-        ),
-      ),
-      child: Listener(
-        onPointerDown: (_) => _startColSelection(columnIndex),
-        child: MouseRegion(
-          onEnter: (_) => _continueColSelection(columnIndex),
-                child: GestureDetector(
-                  // Single click focuses the column (opens Transform panel).
-                  onTap: () => ProjectState.instance.selectColumn(
-                    tableData.id,
-                    columnIndex,
-                  ),
-            onSecondaryTapDown: (details) => _showColumnMenu(
-              details.globalPosition,
-              tableData,
-              columnIndex,
-            ),
-            onDoubleTap: () {
-              _renameController.text = col.name;
-              setState(() => _renamingCol = columnIndex);
-            },
-            child: Container(
-              color: Colors.transparent,
-              padding: const EdgeInsets.only(
-                  left: 12.0, right: 8.0, top: 4.0, bottom: 4.0),
-              child: isRenaming
-                  ? TextField(
-                      controller: _renameController,
-                      autofocus: true,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: PrimeTheme.textPrimary,
-                      ),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        contentPadding: EdgeInsets.zero,
-                        border: InputBorder.none,
-                      ),
-                      onSubmitted: (v) =>
-                          _commitRename(tableData, columnIndex, v),
-                      onTapOutside: (_) => _commitRename(
-                        tableData,
-                        columnIndex,
-                        _renameController.text,
-                      ),
-                    )
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          col.name,
-                          style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: PrimeTheme.textPrimary),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '[${_roleBadge(col.role)}]',
-                          style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: roleColor),
-                        ),
-                      ],
-                    ),
-            ),
+          right: BorderSide(
+            color: PrimeTheme.borderSide.withValues(alpha: 0.5),
           ),
         ),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Listener(
+              onPointerDown: (event) {
+                if (_isEditing) _exitEditMode(commit: true);
+                _gridFocus.requestFocus();
+                final secondary = (event.buttons & kSecondaryButton) != 0;
+                if (secondary) {
+                  _colDragAnchor = null;
+                  _isDraggingCells = false;
+                  if (_selection.kind != SelectionKind.columns ||
+                      !_selection.isColumnSelected(columnIndex)) {
+                    _selection.selectColumns(columnIndex, columnIndex);
+                  }
+                  ProjectState.instance.selectColumn(tableData.id, columnIndex);
+                  _showColumnMenu(event.position, tableData, columnIndex);
+                  return;
+                }
+                if ((event.buttons & kPrimaryButton) == 0) return;
+                _isDraggingCells = false;
+                _rowDragAnchor = null;
+                final existingAnchor = _selection.kind == SelectionKind.columns
+                    ? _selection.anchor?.col
+                    : null;
+                final isDoubleClick =
+                    _lastHeaderClickCol == columnIndex &&
+                    event.timeStamp >= _lastHeaderClickTime &&
+                    event.timeStamp - _lastHeaderClickTime <=
+                        _doubleClickWindow;
+                _lastHeaderClickCol = columnIndex;
+                _lastHeaderClickTime = event.timeStamp;
+                if (isDoubleClick) {
+                  _colDragAnchor = null;
+                  _beginRename(tableData, columnIndex);
+                  return;
+                }
+                final shift = HardwareKeyboard.instance.isShiftPressed;
+                if (shift && existingAnchor != null) {
+                  _selection.extendColumnsTo(columnIndex);
+                  _colDragAnchor = existingAnchor;
+                } else {
+                  _selection.selectColumns(columnIndex, columnIndex);
+                  _colDragAnchor = columnIndex;
+                }
+                ProjectState.instance.selectColumn(tableData.id, columnIndex);
+              },
+              child: Container(
+                color: Colors.transparent,
+                padding: const EdgeInsets.only(
+                  left: 12.0,
+                  right: 10.0,
+                  top: 4.0,
+                  bottom: 4.0,
+                ),
+                child: isRenaming
+                    ? TextField(
+                        controller: _renameController,
+                        focusNode: _renameFocus,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: PrimeTheme.textPrimary,
+                        ),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          contentPadding: EdgeInsets.zero,
+                          border: InputBorder.none,
+                        ),
+                        onSubmitted: (v) =>
+                            _commitRename(tableData, columnIndex, v),
+                        onTapOutside: (_) => _commitRename(
+                          tableData,
+                          columnIndex,
+                          _renameController.text,
+                        ),
+                      )
+                    : Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            col.name,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: PrimeTheme.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '[${_roleBadge(col.role)}]',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: roleColor,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            width: 6,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.resizeColumn,
+              child: Listener(
+                onPointerDown: (event) {
+                  if ((event.buttons & kPrimaryButton) == 0) return;
+                  final isDoubleClick =
+                      _lastResizeClickCol == columnIndex &&
+                      event.timeStamp >= _lastResizeClickTime &&
+                      event.timeStamp - _lastResizeClickTime <=
+                          _doubleClickWindow;
+                  _lastResizeClickCol = columnIndex;
+                  _lastResizeClickTime = event.timeStamp;
+                  if (isDoubleClick) {
+                    _lastResizeClickCol = null;
+                    _autoFitColumn(tableData, columnIndex);
+                  }
+                },
+                child: GestureDetector(
+                  key: ValueKey('table-col-resize-$columnIndex'),
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragUpdate: (details) {
+                    setState(() {
+                      final widths = _colWidths(tableData);
+                      final current = widths[columnIndex] ?? _dataColWidth;
+                      widths[columnIndex] = (current + details.delta.dx)
+                          .clamp(_minColWidth, _maxColWidth)
+                          .toDouble();
+                    });
+                  },
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
+  void _beginRename(DTODataTable tableData, int columnIndex) {
+    if (columnIndex < 0 || columnIndex >= tableData.columns.length) return;
+    _renameController.text = tableData.columns[columnIndex].name;
+    setState(() => _renamingCol = columnIndex);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _renamingCol != columnIndex) return;
+      _renameFocus.requestFocus();
+      _renameController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _renameController.text.length,
+      );
+    });
+  }
+
+  void _cancelRename() {
+    if (_renamingCol == null) return;
+    _gridFocus.requestFocus();
+    setState(() => _renamingCol = null);
+  }
+
   void _commitRename(DTODataTable tableData, int columnIndex, String value) {
     if (_renamingCol != columnIndex) return;
+    _gridFocus.requestFocus();
     setState(() => _renamingCol = null);
     final err = ProjectState.instance.renameTableColumn(
       tableData.id,
@@ -797,12 +2397,149 @@ class _DataTablePanelState extends State<DataTablePanel> {
     if (err != null) _snack('Rename failed: $err', error: true);
   }
 
-  Future<void> _showColumnMenu(
+  ({int start, int end}) _rowIntervalFor(DTODataTable tableData, int rowIndex) {
+    if (_selection.kind == SelectionKind.rows &&
+        _selection.isRowSelected(rowIndex) &&
+        _selection.selectedRows.isNotEmpty) {
+      var start = _selection.selectedRows.first.start;
+      var end = _selection.selectedRows.first.end;
+      for (final interval in _selection.selectedRows.skip(1)) {
+        start = math.min(start, interval.start);
+        end = math.max(end, interval.end);
+      }
+      return (start: start, end: end);
+    }
+    return (start: rowIndex, end: rowIndex);
+  }
+
+  ({int count, int aboveAt, int belowAt}) _rowInsertPlan(
+    DTODataTable tableData,
+    int rowIndex,
+  ) {
+    final materialized = _rowCount(tableData);
+    if (_selection.kind == SelectionKind.rows &&
+        _selection.isRowSelected(rowIndex)) {
+      final interval = _rowIntervalFor(tableData, rowIndex);
+      if (materialized > 0 && interval.start < materialized) {
+        final start = math.max(0, interval.start);
+        final end = math.min(interval.end, materialized - 1);
+        if (start <= end) {
+          return (
+            count: end - start + 1,
+            aboveAt: start.clamp(0, materialized),
+            belowAt: end + 1,
+          );
+        }
+      }
+    }
+    return (
+      count: 1,
+      aboveAt: rowIndex.clamp(0, materialized),
+      belowAt: (rowIndex + 1).clamp(0, materialized),
+    );
+  }
+
+  List<int> _targetRowIndices(DTODataTable tableData, int rowIndex) {
+    final materialized = _rowCount(tableData);
+    final interval = _rowIntervalFor(tableData, rowIndex);
+    final indices = <int>[];
+    for (var row = interval.start; row <= interval.end; row++) {
+      if (row >= 0 && row < materialized) indices.add(row);
+    }
+    return indices;
+  }
+
+  List<int> _contextColumnIndices(DTODataTable tableData, int columnIndex) {
+    if (_selection.kind == SelectionKind.columns &&
+        _selection.isColumnSelected(columnIndex)) {
+      final indices = <int>[];
+      for (final interval in _selection.selectedCols) {
+        for (var col = interval.start; col <= interval.end; col++) {
+          if (col >= 0 && col < tableData.columns.length) indices.add(col);
+        }
+      }
+      if (indices.isNotEmpty) {
+        indices.sort();
+        return indices;
+      }
+    }
+    return [columnIndex];
+  }
+
+  void _insertRows(DTODataTable tableData, int atRow, int count) {
+    final err = ProjectState.instance.insertTableRowsAt(
+      tableData.id,
+      atRow,
+      count,
+    );
+    if (err != null) _snack('Insert rows failed: $err', error: true);
+  }
+
+  void _deleteRows(DTODataTable tableData, int rowIndex) {
+    final indices = _targetRowIndices(tableData, rowIndex);
+    if (indices.isEmpty) return;
+    final err = ProjectState.instance.deleteTableRowsAt(tableData.id, indices);
+    if (err != null) _snack('Delete rows failed: $err', error: true);
+  }
+
+  void _clearRows(DTODataTable tableData, int rowIndex) {
+    final materialized = _rowCount(tableData);
+    final colCount = tableData.columns.length;
+    if (materialized <= 0 || colCount <= 0) return;
+    final interval = _rowIntervalFor(tableData, rowIndex);
+    if (interval.start >= materialized) return;
+    final top = interval.start.clamp(0, materialized - 1);
+    final bottom = interval.end.clamp(0, materialized - 1);
+    if (top > bottom) return;
+    final err = ProjectState.instance.clearTableCellsRange(
+      tableData.id,
+      top,
+      bottom,
+      0,
+      colCount - 1,
+    );
+    if (err != null) _snack('Clear rows failed: $err', error: true);
+  }
+
+  void _clearColumns(DTODataTable tableData, List<int> indices) {
+    final materialized = _rowCount(tableData);
+    if (materialized <= 0 || indices.isEmpty) return;
+    final left = indices
+        .reduce(math.min)
+        .clamp(0, tableData.columns.length - 1);
+    final right = indices
+        .reduce(math.max)
+        .clamp(0, tableData.columns.length - 1);
+    if (left > right) return;
+    final err = ProjectState.instance.clearTableCellsRange(
+      tableData.id,
+      0,
+      materialized - 1,
+      left,
+      right,
+    );
+    if (err != null) _snack('Clear columns failed: $err', error: true);
+  }
+
+  void _deleteColumns(DTODataTable tableData, List<int> indices) {
+    if (indices.isEmpty) return;
+    final err = ProjectState.instance.removeTableColumnsAt(
+      tableData.id,
+      indices,
+    );
+    if (err != null) _snack('Delete columns failed: $err', error: true);
+  }
+
+  Future<void> _showCellMenu(
     Offset position,
     DTODataTable tableData,
+    int rowIndex,
     int columnIndex,
   ) async {
-    final colCount = tableData.columns.length;
+    final targetRows = _targetRowIndices(tableData, rowIndex);
+    final deleteRowsLabel = targetRows.length > 1
+        ? 'Delete Rows'
+        : 'Delete Row';
     final choice = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
@@ -814,37 +2551,161 @@ class _DataTablePanelState extends State<DataTablePanel> {
       color: PrimeTheme.backgroundDark,
       elevation: 8,
       items: [
-        PopupMenuItem<String>(
-          value: 'rename',
-          child: Text('Rename',
-              style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 12)),
+        _menuItem('cut', 'Cut (Ctrl+X)'),
+        _menuItem('copy', 'Copy (Ctrl+C)'),
+        _menuItem('paste', 'Paste (Ctrl+V)'),
+        _menuItem('clear', 'Clear Contents (Delete)'),
+        const PopupMenuDivider(height: 8),
+        _menuItem('insert_row_above', 'Insert Row Above'),
+        _menuItem('insert_row_below', 'Insert Row Below'),
+        _menuItem(
+          'delete_rows',
+          deleteRowsLabel,
+          enabled: targetRows.isNotEmpty,
+          danger: true,
         ),
+      ],
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'cut':
+        await _handleCut();
+        break;
+      case 'copy':
+        await _handleCopy();
+        break;
+      case 'paste':
+        await _handlePaste();
+        break;
+      case 'clear':
+        _clearSelectedCells(tableData);
+        break;
+      case 'insert_row_above':
+        final plan = _rowInsertPlan(tableData, rowIndex);
+        _insertRows(tableData, plan.aboveAt, plan.count);
+        break;
+      case 'insert_row_below':
+        final plan = _rowInsertPlan(tableData, rowIndex);
+        _insertRows(tableData, plan.belowAt, plan.count);
+        break;
+      case 'delete_rows':
+        _deleteRows(tableData, rowIndex);
+        break;
+    }
+    if (!mounted) return;
+  }
+
+  Future<void> _showRowMenu(
+    Offset position,
+    DTODataTable tableData,
+    int rowIndex,
+  ) async {
+    final targetRows = _targetRowIndices(tableData, rowIndex);
+    final suffix = targetRows.length > 1 ? 's' : '';
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        position.dx,
+        position.dy,
+      ),
+      color: PrimeTheme.backgroundDark,
+      elevation: 8,
+      items: [
+        _menuItem('insert_row_above', 'Insert Row Above'),
+        _menuItem('insert_row_below', 'Insert Row Below'),
+        const PopupMenuDivider(height: 8),
+        _menuItem('clear_rows', 'Clear Row$suffix'),
+        _menuItem(
+          'delete_rows',
+          'Delete Row$suffix',
+          enabled: targetRows.isNotEmpty,
+          danger: true,
+        ),
+      ],
+    );
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'insert_row_above':
+        final plan = _rowInsertPlan(tableData, rowIndex);
+        _insertRows(tableData, plan.aboveAt, plan.count);
+        break;
+      case 'insert_row_below':
+        final plan = _rowInsertPlan(tableData, rowIndex);
+        _insertRows(tableData, plan.belowAt, plan.count);
+        break;
+      case 'clear_rows':
+        _clearRows(tableData, rowIndex);
+        break;
+      case 'delete_rows':
+        _deleteRows(tableData, rowIndex);
+        break;
+    }
+  }
+
+  PopupMenuItem<String> _menuItem(
+    String value,
+    String label, {
+    bool enabled = true,
+    bool danger = false,
+  }) {
+    return PopupMenuItem<String>(
+      value: value,
+      enabled: enabled,
+      child: Text(
+        label,
+        style: TextStyle(
+          color: danger ? const Color(0xFFF87171) : PrimeTheme.textPrimary,
+          fontSize: 12,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showColumnMenu(
+    Offset position,
+    DTODataTable tableData,
+    int columnIndex,
+  ) async {
+    final colCount = tableData.columns.length;
+    final targetCols = _contextColumnIndices(tableData, columnIndex);
+    final deleteLabel = targetCols.length > 1
+        ? 'Delete ${targetCols.length} Selected Columns'
+        : 'Delete Column';
+    final clearLabel = targetCols.length > 1
+        ? 'Clear ${targetCols.length} Columns'
+        : 'Clear Column';
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        position.dx,
+        position.dy,
+      ),
+      color: PrimeTheme.backgroundDark,
+      elevation: 8,
+      items: [
+        _menuItem('rename', 'Rename'),
         const PopupMenuDivider(height: 8),
         for (final role in DTOColumnRole.values)
-          PopupMenuItem<String>(
-            value: 'role_${role.name}',
-            child: Text('Role: ${_roleBadge(role)} — ${_roleName(role)}',
-                style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 12)),
+          _menuItem(
+            'role_${role.name}',
+            'Role: ${_roleBadge(role)} — ${_roleName(role)}',
           ),
         const PopupMenuDivider(height: 8),
-        PopupMenuItem<String>(
-          value: 'left',
-          enabled: columnIndex > 0,
-          child: Text('Move Left',
-              style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 12)),
-        ),
-        PopupMenuItem<String>(
-          value: 'right',
-          enabled: columnIndex < colCount - 1,
-          child: Text('Move Right',
-              style: TextStyle(color: PrimeTheme.textPrimary, fontSize: 12)),
-        ),
+        _menuItem('insert_left', 'Insert Column Left'),
+        _menuItem('insert_right', 'Insert Column Right'),
+        _menuItem('clear_cols', clearLabel),
         const PopupMenuDivider(height: 8),
-        PopupMenuItem<String>(
-          value: 'delete',
-          child: Text('Delete Column',
-              style: TextStyle(color: const Color(0xFFF87171), fontSize: 12)),
-        ),
+        _menuItem('left', 'Move Left', enabled: columnIndex > 0),
+        _menuItem('right', 'Move Right', enabled: columnIndex < colCount - 1),
+        _menuItem('sort_asc', 'Sort Ascending'),
+        _menuItem('sort_desc', 'Sort Descending'),
+        _menuItem('transform', 'Transform Column…'),
+        const PopupMenuDivider(height: 8),
+        _menuItem('delete', deleteLabel, danger: true),
       ],
     );
     if (choice == null || !mounted) return;
@@ -852,8 +2713,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
     String? err;
     switch (choice) {
       case 'rename':
-        _renameController.text = tableData.columns[columnIndex].name;
-        setState(() => _renamingCol = columnIndex);
+        _beginRename(tableData, columnIndex);
         return;
       case 'role_x':
         err = st.setTableColumnRole(tableData.id, columnIndex, DTOColumnRole.x);
@@ -863,15 +2723,24 @@ class _DataTablePanelState extends State<DataTablePanel> {
         break;
       case 'role_xError':
         err = st.setTableColumnRole(
-            tableData.id, columnIndex, DTOColumnRole.xError);
+          tableData.id,
+          columnIndex,
+          DTOColumnRole.xError,
+        );
         break;
       case 'role_yError':
         err = st.setTableColumnRole(
-            tableData.id, columnIndex, DTOColumnRole.yError);
+          tableData.id,
+          columnIndex,
+          DTOColumnRole.yError,
+        );
         break;
       case 'role_text':
         err = st.setTableColumnRole(
-            tableData.id, columnIndex, DTOColumnRole.text);
+          tableData.id,
+          columnIndex,
+          DTOColumnRole.text,
+        );
         break;
       case 'left':
         err = st.moveTableColumn(tableData.id, columnIndex, columnIndex - 1);
@@ -879,9 +2748,28 @@ class _DataTablePanelState extends State<DataTablePanel> {
       case 'right':
         err = st.moveTableColumn(tableData.id, columnIndex, columnIndex + 1);
         break;
-      case 'delete':
-        err = st.removeTableColumn(tableData.id, columnIndex);
+      case 'insert_left':
+        await _showAddColumnDialog(tableData, insertAt: columnIndex);
+        return;
+      case 'insert_right':
+        await _showAddColumnDialog(tableData, insertAt: columnIndex + 1);
+        return;
+      case 'clear_cols':
+        _clearColumns(tableData, targetCols);
+        return;
+      case 'sort_asc':
+        err = st.sortTableColumn(tableData.id, columnIndex, ascending: true);
         break;
+      case 'sort_desc':
+        err = st.sortTableColumn(tableData.id, columnIndex, ascending: false);
+        break;
+      case 'transform':
+        _gridFocus.requestFocus();
+        st.selectColumn(tableData.id, columnIndex);
+        return;
+      case 'delete':
+        _deleteColumns(tableData, targetCols);
+        return;
     }
     if (err != null) _snack('Column action failed: $err', error: true);
   }
@@ -905,28 +2793,68 @@ class _DataTablePanelState extends State<DataTablePanel> {
   // Row index cell
   // ---------------------------------------------------------------------------
 
-  Widget _buildRowIndexCell(int rowIndex, bool isRowSelected) {
+  Widget _buildRowIndexCell(
+    DTODataTable tableData,
+    int rowIndex,
+    bool isRowSelected,
+    bool isGhost,
+  ) {
     return Listener(
-      onPointerDown: (_) => _startRowSelection(rowIndex),
-      child: MouseRegion(
-        onEnter: (_) => _continueRowSelection(rowIndex),
-        child: Container(
-          width: _indexColWidth,
-          padding: const EdgeInsets.symmetric(vertical: 6.0),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: isRowSelected
-                ? PrimeTheme.primaryAccent.withValues(alpha: 0.2)
-                : Colors.transparent,
-            border: Border(
-              right:
-                  BorderSide(color: PrimeTheme.borderSide.withValues(alpha: 0.5)),
+      key: ValueKey('table-row-index-$rowIndex'),
+      onPointerDown: (event) {
+        if (_isEditing) _exitEditMode(commit: true);
+        if (_renamingCol != null) {
+          _commitRename(tableData, _renamingCol!, _renameController.text);
+        }
+        _gridFocus.requestFocus();
+        _isDraggingCells = false;
+        if ((event.buttons & kSecondaryButton) != 0) {
+          _rowDragAnchor = null;
+          _colDragAnchor = null;
+          if (_selection.kind != SelectionKind.rows ||
+              !_selection.isRowSelected(rowIndex)) {
+            _selection.selectRows(rowIndex, rowIndex);
+          }
+          _showRowMenu(event.position, tableData, rowIndex);
+          return;
+        }
+        if ((event.buttons & kPrimaryButton) == 0) return;
+        _colDragAnchor = null;
+        final shift = HardwareKeyboard.instance.isShiftPressed;
+        final existingAnchor = _selection.kind == SelectionKind.rows
+            ? _selection.anchor?.row
+            : null;
+        if (shift && existingAnchor != null) {
+          _selection.extendRowsTo(rowIndex);
+          _rowDragAnchor = existingAnchor;
+        } else {
+          _selection.selectRows(rowIndex, rowIndex);
+          _rowDragAnchor = rowIndex;
+        }
+      },
+      child: Container(
+        width: _indexColWidth,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: isRowSelected
+              ? PrimeTheme.primaryAccent.withValues(alpha: 0.2)
+              : Colors.transparent,
+          border: Border(
+            right: BorderSide(
+              color: PrimeTheme.borderSide.withValues(alpha: 0.5),
+            ),
+            bottom: BorderSide(
+              color: PrimeTheme.borderSide.withValues(alpha: 0.5),
             ),
           ),
-          child: Text(
-            '${rowIndex + 1}',
-            style: TextStyle(
-                fontSize: 12, color: PrimeTheme.textSecondary),
+        ),
+        child: Text(
+          '${rowIndex + 1}',
+          style: TextStyle(
+            fontSize: 12,
+            color: isGhost
+                ? PrimeTheme.textSecondary.withValues(alpha: 0.35)
+                : PrimeTheme.textSecondary,
           ),
         ),
       ),
@@ -934,99 +2862,126 @@ class _DataTablePanelState extends State<DataTablePanel> {
   }
 
   // ---------------------------------------------------------------------------
-  // Data cell — NaN-aware display, backspace-to-clear
+  // Data cells — two-mode display (formatTableCell) vs inline editor
   // ---------------------------------------------------------------------------
 
-  Widget _buildDataCell(DTODataTable tableData, int rowIndex, int colIndex,
-      bool isEditable, bool isRowSelected) {
+  Widget _buildDataRow(
+    DTODataTable tableData,
+    int rowIndex,
+    int colCount,
+    bool isEditable,
+    CellRange? selectionRange,
+    CellCoord? activeCell,
+  ) {
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: PrimeTheme.borderSide.withValues(alpha: 0.5),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          for (int ci = 0; ci < colCount; ci++)
+            _buildDataCell(
+              tableData,
+              rowIndex,
+              ci,
+              isEditable,
+              selectionRange,
+              activeCell,
+            ),
+          const SizedBox(width: _addColWidth),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDataCell(
+    DTODataTable tableData,
+    int rowIndex,
+    int colIndex,
+    bool isEditable,
+    CellRange? selectionRange,
+    CellCoord? activeCell,
+  ) {
     final col = tableData.columns[colIndex];
     final bool isText = col.role == DTOColumnRole.text;
-    final double rawValue =
-        rowIndex < col.data.length ? col.data[rowIndex] : double.nan;
-    final String textValue =
-        rowIndex < col.textData.length ? col.textData[rowIndex] : '';
+    final double rawValue = rowIndex < col.data.length
+        ? col.data[rowIndex]
+        : double.nan;
+    final String textValue = rowIndex < col.textData.length
+        ? col.textData[rowIndex]
+        : '';
     // NaN = empty numeric cell; an empty string = empty Text cell.
     final bool isEmpty = isText ? textValue.isEmpty : rawValue.isNaN;
-    final bool isEditing =
-        _editingRow == rowIndex && _editingCol == colIndex;
-    final bool isColSelected = _selectedCols.contains(colIndex);
-    final bool isHighlighted = isRowSelected || isColSelected;
+    final bool isEditing = _editingRow == rowIndex && _editingCol == colIndex;
+    final bool isSelected =
+        selectionRange?.contains(rowIndex, colIndex) ?? false;
+    final bool isActive =
+        activeCell != null &&
+        activeCell.row == rowIndex &&
+        activeCell.col == colIndex;
 
-    // Display string: empty for empty cells, locale-formatted numbers.
-    final String displayText =
-        isText ? textValue : (isEmpty ? '' : formatNumber(rawValue));
+    // Display string: compact locale-aware cells; blank for empty cells.
+    final String displayText = isText
+        ? textValue
+        : (isEmpty ? '' : formatTableCell(rawValue));
 
-    return GestureDetector(
-      onTap: () {
-        if (!isEditable) return;
-        // Commit any in-progress edit before starting a new one
-        if (_editingRow != null && _editingCol != null) {
-          _commitEdit(tableData, _editingRow!, _editingCol!, _editController.text);
-        }
-        _editController.text = displayText;
-        _editController.selection = TextSelection(
-            baseOffset: 0, extentOffset: _editController.text.length);
-        setState(() {
-          _editingRow = rowIndex;
-          _editingCol = colIndex;
-        });
-      },
+    return Listener(
+      key: ValueKey('table-cell-$rowIndex-$colIndex'),
+      onPointerDown: (event) =>
+          _handleCellPointerDown(tableData, rowIndex, colIndex, event),
       child: Container(
-        width: _dataColWidth,
-        padding:
-            const EdgeInsets.symmetric(vertical: 6.0, horizontal: 12.0),
+        width: _colWidth(tableData, colIndex),
+        padding: const EdgeInsets.symmetric(vertical: 6.0, horizontal: 12.0),
         alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
           color: isEditing
               ? PrimeTheme.backgroundDark
-              : (isHighlighted
-                  ? PrimeTheme.primaryAccent.withValues(alpha: 0.2)
-                  : Colors.transparent),
-          border: Border(
-            right:
-                BorderSide(color: PrimeTheme.borderSide.withValues(alpha: 0.5)),
-          ),
+              : (isSelected
+                    ? PrimeTheme.primaryAccent.withValues(alpha: 0.18)
+                    : Colors.transparent),
+          border: (isEditing || isActive)
+              ? Border.all(color: PrimeTheme.primaryAccent, width: 1.2)
+              : Border(
+                  right: BorderSide(
+                    color: PrimeTheme.borderSide.withValues(alpha: 0.5),
+                  ),
+                ),
         ),
         child: isEditing
-            // Suppress Flutter's default focus-traversal intents so that
-            // TAB / Shift+TAB are handled exclusively by our custom
-            // _moveCellFocus handler on the parent Focus widget.
-            ? Actions(
-                actions: <Type, Action<Intent>>{
-                  NextFocusIntent: _DoNothingFocusAction(),
-                  PreviousFocusIntent: _DoNothingFocusAction(),
-                },
-                child: TextFormField(
-                  controller: _editController,
-                  focusNode: _cellFocus,
-                  autofocus: true,
-                  style: TextStyle(
-                      fontSize: 12, color: PrimeTheme.primaryAccent),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    contentPadding: EdgeInsets.zero,
-                    border: InputBorder.none,
-                  ),
-                  keyboardType: isText
-                      ? TextInputType.text
-                      : const TextInputType.numberWithOptions(
-                          decimal: true, signed: true),
-                  // Enter is intercepted at the panel-level onKeyEvent for
-                  // consistent advance-down; the IME action arrives through
-                  // a separate channel, so only act here if the edit
-                  // position still points at THIS field (avoids skipping
-                  // two cells per Enter press).
-                  onFieldSubmitted: (_) {
-                    if (_editingRow == rowIndex && _editingCol == colIndex) {
-                      _moveCellFocus(forward: true, down: true);
-                    }
-                  },
-                  onTapOutside: (_) {
-                    if (_editingRow != null && _editingCol != null) {
-                      _commitEdit(tableData, _editingRow!, _editingCol!, _editController.text);
-                    }
-                  },
+            ? TextField(
+                key: const ValueKey('table-inline-editor'),
+                controller: _editController,
+                focusNode: _editorFocus,
+                style: TextStyle(fontSize: 12, color: PrimeTheme.primaryAccent),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                  border: InputBorder.none,
                 ),
+                keyboardType: isText
+                    ? TextInputType.text
+                    : const TextInputType.numberWithOptions(
+                        decimal: true,
+                        signed: true,
+                      ),
+                onSubmitted: (_) {
+                  if (_editingRow == rowIndex && _editingCol == colIndex) {
+                    _exitEditMode(commit: true);
+                    final table = ProjectState.instance.activeTable.value;
+                    if (table != null && table.columns.isNotEmpty) {
+                      _advanceEnter(table, forward: true);
+                    }
+                  }
+                },
+                onTapOutside: (_) {
+                  if (_editingRow == rowIndex && _editingCol == colIndex) {
+                    _exitEditMode(commit: true);
+                  }
+                },
               )
             : Text(
                 displayText,
@@ -1041,81 +2996,6 @@ class _DataTablePanelState extends State<DataTablePanel> {
               ),
       ),
     );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Commit edit: parse value, write NaN on empty/backspace, update state
-  // ---------------------------------------------------------------------------
-
-  /// Cell bounds check: edit state can dangle across undo, column
-  /// add/remove/reorder, or table switches (stale indices → RangeError).
-  static bool _validCell(DTODataTable tableData, int rowIndex, int colIndex) {
-    if (colIndex < 0 || colIndex >= tableData.columns.length) return false;
-    final col = tableData.columns[colIndex];
-    final rows = col.data.length > col.textData.length
-        ? col.data.length
-        : col.textData.length;
-    return rowIndex >= 0 && rowIndex < rows;
-  }
-
-  void _commitEdit(DTODataTable tableData, int rowIndex, int colIndex,
-      String newValue) {
-    // Stale edit position (see above): drop it silently instead of crashing.
-    if (!_validCell(tableData, rowIndex, colIndex)) {
-      setState(() {
-        _editingRow = null;
-        _editingCol = null;
-      });
-      return;
-    }
-    final trimmed = newValue.trim();
-    final col = tableData.columns[colIndex];
-    final bool isText = col.role == DTOColumnRole.text;
-    final double parsed = isText || trimmed.isEmpty
-        ? double.nan
-        : (tryParseLocalized(trimmed) ?? double.nan);
-
-    // Snapshot BEFORE the Rust write (updateTable's own checkpoint would
-    // otherwise capture post-mutation state and make undo a no-op).
-    ProjectState.instance.checkpointCoalesced();
-
-    var rowCount = col.data.length;
-    if (col.textData.length > rowCount) rowCount = col.textData.length;
-    if (rowIndex + 1 > rowCount) rowCount = rowIndex + 1;
-
-    final dataList = List<double>.filled(rowCount, double.nan);
-    for (var i = 0; i < col.data.length; i++) {
-      dataList[i] = col.data[i];
-    }
-    final textList = List<String>.filled(rowCount, '');
-    for (var i = 0; i < col.textData.length; i++) {
-      textList[i] = col.textData[i];
-    }
-
-    if (isText) {
-      dataList[rowIndex] = double.nan;
-      textList[rowIndex] = trimmed;
-    } else {
-      dataList[rowIndex] = parsed;
-    }
-
-    final newColumns = List<DTODataColumn>.from(tableData.columns);
-    newColumns[colIndex] = DTODataColumn(
-      name: col.name,
-      role: col.role,
-      data: Float64List.fromList(dataList),
-      textData: isText || col.textData.isNotEmpty
-          ? textList
-          : const <String>[],
-    );
-
-    saveTable(tableId: tableData.id, columns: newColumns);
-    final updated = getTable(tableId: tableData.id);
-    ProjectState.instance.updateTable(updated);
-    setState(() {
-      _editingRow = null;
-      _editingCol = null;
-    });
   }
 }
 
