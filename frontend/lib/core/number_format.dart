@@ -138,3 +138,68 @@ double? tryParseLocalized(String text) {
   }
   return double.tryParse(t);
 }
+
+/// Shortest exact text for editing a numeric cell (inline editor, value bar).
+///
+/// Returns `''` for `NaN` and `'inf'`/`'-inf'` for non-finite values. Integer
+/// values drop their trailing `.0` (`42.0` -> `'42'`); finite decimals use
+/// Dart's shortest round-trip representation localized with the active decimal
+/// separator, with no thousands grouping and no rounding.
+String formatEditableNumber(double value) {
+  if (value.isNaN) return '';
+  if (value.isInfinite) return value.isNegative ? '-inf' : 'inf';
+  if (value == 0) return '0';
+  var s = value.toString();
+  if (s.endsWith('.0')) {
+    s = s.substring(0, s.length - 2);
+  }
+  return localizeDecimalString(s);
+}
+
+/// Compact display string for a numeric grid cell.
+///
+/// Integers render without forced decimals, typical values show up to six
+/// significant digits with trailing zeros trimmed, and extreme magnitudes
+/// (`|v| < 1e-4` or `|v| >= 1e7`) use compact exponential notation. Honors
+/// the active decimal separator and thousands-grouping preference.
+String formatTableCell(double value) {
+  if (value.isNaN) return '';
+  if (value.isInfinite) return value.isNegative ? '-inf' : 'inf';
+  final abs = value.abs();
+  if (abs == 0) return '0';
+  if (abs < 1e-4 || abs >= 1e7) {
+    return _formatCompactExponential(value);
+  }
+  if (value == value.truncateToDouble()) {
+    return groupDotted(value.toStringAsFixed(0));
+  }
+  var s = value.toStringAsPrecision(6);
+  if (s.contains('e') || s.contains('E')) {
+    return _formatCompactExponential(value);
+  }
+  if (s.contains('.')) {
+    s = s.replaceFirst(RegExp(r'0+$'), '');
+    if (s.endsWith('.')) {
+      s = s.substring(0, s.length - 1);
+    }
+  }
+  return groupDotted(s);
+}
+
+String _formatCompactExponential(double value) {
+  final raw = value.toStringAsExponential(5);
+  final eIndex = raw.indexOf('e');
+  var mantissa = eIndex >= 0 ? raw.substring(0, eIndex) : raw;
+  var exponent = eIndex >= 0 ? raw.substring(eIndex + 1) : '';
+  if (mantissa.contains('.')) {
+    mantissa = mantissa.replaceFirst(RegExp(r'0+$'), '');
+    if (mantissa.endsWith('.')) {
+      mantissa = mantissa.substring(0, mantissa.length - 1);
+    }
+  }
+  if (exponent.startsWith('+')) {
+    exponent = exponent.substring(1);
+  }
+  final text = exponent.isEmpty ? mantissa : '${mantissa}e$exponent';
+  return localizeDecimalString(text);
+}

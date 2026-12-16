@@ -1,8 +1,10 @@
 // Copyright (C) 2026 Filipe Estevão
 // This program is licensed under the GPLv3. See LICENSE for details.
 
-import 'dart:typed_data';
+import 'dart:typed_data' hide Uint64List;
 import 'package:flutter/material.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Uint64List;
 import '../src/rust/api/data.dart';
 import '../src/rust/api/project.dart';
 import '../src/rust/api/properties.dart';
@@ -11,6 +13,7 @@ import '../src/rust/api/palettes.dart' as pal;
 import '../src/rust/api/transforms.dart' as tr;
 import '../src/rust/api/history.dart' as hist;
 import '../src/rust/api/prefs.dart' as prefs;
+import 'number_format.dart';
 import 'properties_ext.dart';
 import 'theme.dart';
 
@@ -627,10 +630,9 @@ class ProjectState {
           .toList();
       saveTable(tableId: active.id, columns: newColumns);
       final updated = getTable(tableId: active.id);
-      activeTable.value = updated;
+      _applyUpdatedTable(updated);
       tableDisplayName.value = updated.name;
       refreshCanvas.value++;
-      markDirty();
       return;
     }
 
@@ -797,10 +799,9 @@ class ProjectState {
         .toList();
     saveTable(tableId: active.id, columns: newColumns);
     final updated = getTable(tableId: active.id);
-    activeTable.value = updated;
+    _applyUpdatedTable(updated);
     tableDisplayName.value = updated.name;
     refreshCanvas.value++;
-    markDirty();
   }
 
   void updateTable(DTODataTable newTable) {
@@ -1229,10 +1230,9 @@ class ProjectState {
     }
   }
 
-  String? _applyColumnUpdate(DTODataTable updated) {
-    // NOTE: no checkpoint here — callers snapshot BEFORE their FFI call,
-    // because the `updated` DTO is already post-mutation by the time it
-    // arrives. Checkpointing here would make undo a silent no-op.
+  /// Pushes [updated] to both table notifiers and marks the project dirty.
+  /// The canvas listens to `activeTables`, so both must stay in sync.
+  void _applyUpdatedTable(DTODataTable updated) {
     activeTable.value = updated;
     final list = activeTables.value;
     final idx = list.indexWhere((t) => t.id == updated.id);
@@ -1246,7 +1246,338 @@ class ProjectState {
       activeTables.value = [updated];
     }
     markDirty();
+  }
+
+  String? _applyColumnUpdate(DTODataTable updated) {
+    // NOTE: no checkpoint here — callers snapshot BEFORE their FFI call,
+    // because the `updated` DTO is already post-mutation by the time it
+    // arrives. Checkpointing here would make undo a silent no-op.
+    _applyUpdatedTable(updated);
     return null;
+  }
+
+  DTODataTable? _cachedTable(String tableId) {
+    final active = activeTable.value;
+    if (active != null && active.id == tableId) return active;
+    for (final table in activeTables.value) {
+      if (table.id == tableId) return table;
+    }
+    try {
+      return getTable(tableId: tableId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static int _tableRowCount(DTODataTable table) {
+    var rows = 0;
+    for (final col in table.columns) {
+      if (col.data.length > rows) rows = col.data.length;
+      if (col.textData.length > rows) rows = col.textData.length;
+    }
+    return rows;
+  }
+
+  static String _cleanError(Object error) =>
+      error.toString().replaceFirst('Exception: ', '');
+
+  /// Mirrors Rust `parse_text_value` for local DTO updates on Text columns.
+  static double _parseTextNumeric(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return double.nan;
+    final dot = trimmed.indexOf('.');
+    final comma = trimmed.indexOf(',');
+    String normalised;
+    if (comma >= 0 && dot >= 0) {
+      normalised = comma < dot
+          ? trimmed.replaceAll(',', '')
+          : trimmed.replaceAll('.', '').replaceAll(',', '.');
+    } else if (comma >= 0) {
+      normalised = trimmed.replaceAll(',', '.');
+    } else {
+      normalised = trimmed;
+    }
+    return double.tryParse(normalised) ?? double.nan;
+  }
+
+  /// Builds a new table replacing only `columns[colIndex]` for an in-bounds
+  /// cell write, reusing every other column DTO reference.
+  static DTODataTable _tableWithLocalCell(
+    DTODataTable table,
+    int row,
+    int colIndex,
+    double numeric,
+    String text,
+  ) {
+    final old = table.columns[colIndex];
+    final isText = old.role == DTOColumnRole.text;
+    final dataLength = old.data.length > row ? old.data.length : row + 1;
+    final data = Float64List(dataLength);
+    if (dataLength > old.data.length) {
+      data.fillRange(old.data.length, dataLength, double.nan);
+    }
+    data.setRange(0, old.data.length, old.data);
+    data[row] = isText ? _parseTextNumeric(text) : numeric;
+
+    List<String> textData;
+    if (isText || old.textData.isNotEmpty) {
+      final textLength =
+          old.textData.length > row ? old.textData.length : row + 1;
+      final next = List<String>.filled(textLength, '');
+      for (var i = 0; i < old.textData.length; i++) {
+        next[i] = old.textData[i];
+      }
+      next[row] = isText ? text : '';
+      textData = next;
+    } else {
+      textData = old.textData;
+    }
+
+    final newColumns = List<DTODataColumn>.from(table.columns);
+    newColumns[colIndex] = DTODataColumn(
+      name: old.name,
+      role: old.role,
+      data: data,
+      textData: textData,
+    );
+    return DTODataTable(id: table.id, name: table.name, columns: newColumns);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Table cell & structure wrappers (Phase 9 Step B): surgical edits return
+  // null on success, an error string otherwise. Checkpoints always run BEFORE
+  // the Rust mutation so undo restores the pre-edit state.
+  // ---------------------------------------------------------------------------
+
+  /// Commits one edited cell. Empty numeric input clears to `NaN`; Text
+  /// columns store the trimmed raw input.
+  ///
+  /// Fast path: when the parsed value/text already matches the current cell
+  /// and the row is materialized, returns immediately with no checkpoint,
+  /// no FFI call, and no canvas repaint.
+  String? commitTableCell(String tableId, int row, int col, String rawInput) {
+    if (row < 0) return 'row index $row out of range';
+    final table = _cachedTable(tableId);
+    if (table == null) return "table '$tableId' not found";
+    if (col < 0 || col >= table.columns.length) {
+      return 'column index $col out of range';
+    }
+    final column = table.columns[col];
+    final isText = column.role == DTOColumnRole.text;
+    final trimmed = rawInput.trim();
+    final numeric = isText
+        ? double.nan
+        : (trimmed.isEmpty
+            ? double.nan
+            : (tryParseLocalized(trimmed) ?? double.nan));
+    final rows = _tableRowCount(table);
+    final inBounds = row < rows;
+    if (inBounds) {
+      if (isText) {
+        final current =
+            row < column.textData.length ? column.textData[row] : '';
+        if (current == trimmed) return null;
+      } else {
+        final current =
+            row < column.data.length ? column.data[row] : double.nan;
+        if (numeric.isNaN ? current.isNaN : numeric == current) return null;
+      }
+    }
+    checkpointCoalesced();
+    try {
+      final newRowCount = setTableCell(
+        tableId: tableId,
+        row: BigInt.from(row),
+        col: BigInt.from(col),
+        numeric: numeric,
+        text: isText ? trimmed : '',
+      );
+      final updated = inBounds && newRowCount.toInt() <= rows
+          ? _tableWithLocalCell(table, row, col, numeric, trimmed)
+          : getTable(tableId: tableId);
+      _applyUpdatedTable(updated);
+      return null;
+    } catch (e) {
+      return _cleanError(e);
+    }
+  }
+
+  String? commitTableCellsBatch(String tableId, List<DTOCellPatch> patches) {
+    if (patches.isEmpty) return null;
+    checkpointCoalesced();
+    try {
+      _applyUpdatedTable(
+        setTableCellsBatch(tableId: tableId, patches: patches),
+      );
+      return null;
+    } catch (e) {
+      return _cleanError(e);
+    }
+  }
+
+  String? clearTableCellsRange(
+    String tableId,
+    int r0,
+    int r1,
+    int c0,
+    int c1,
+  ) {
+    if (r0 < 0 || c0 < 0 || r0 > r1 || c0 > c1) return null;
+    checkpointCoalesced();
+    try {
+      _applyUpdatedTable(
+        clearTableRange(
+          tableId: tableId,
+          rowStart: BigInt.from(r0),
+          rowEnd: BigInt.from(r1),
+          colStart: BigInt.from(c0),
+          colEnd: BigInt.from(c1),
+        ),
+      );
+      return null;
+    } catch (e) {
+      return _cleanError(e);
+    }
+  }
+
+  String? insertTableRowsAt(String tableId, int atRow, int count) {
+    if (count <= 0) return 'row count must be at least 1';
+    if (atRow < 0) return 'row index $atRow out of range';
+    checkpointCoalesced();
+    try {
+      _applyUpdatedTable(
+        insertTableRows(
+          tableId: tableId,
+          atRow: BigInt.from(atRow),
+          count: BigInt.from(count),
+        ),
+      );
+      return null;
+    } catch (e) {
+      return _cleanError(e);
+    }
+  }
+
+  String? deleteTableRowsAt(String tableId, List<int> indices) {
+    final valid = indices.where((index) => index >= 0).toList();
+    if (valid.isEmpty) return null;
+    checkpointCoalesced();
+    try {
+      _applyUpdatedTable(
+        deleteTableRows(
+          tableId: tableId,
+          indices: Uint64List.fromList(valid),
+        ),
+      );
+      return null;
+    } catch (e) {
+      return _cleanError(e);
+    }
+  }
+
+  /// Selection after inserting a column at [atCol]: focus sticks to the same
+  /// logical column, shifting right when insertion lands at or before it.
+  static ({String tableId, int colIndex})? selectedColumnAfterColumnInsert(
+    ({String tableId, int colIndex})? current,
+    String tableId,
+    int atCol,
+  ) {
+    if (current == null || current.tableId != tableId) return current;
+    if (atCol > current.colIndex) return current;
+    return (tableId: current.tableId, colIndex: current.colIndex + 1);
+  }
+
+  /// Selection after removing [indices]: clears when the focused column was
+  /// removed, otherwise shifts left by the number of removed columns before it.
+  static ({String tableId, int colIndex})? selectedColumnAfterColumnsRemoved(
+    ({String tableId, int colIndex})? current,
+    String tableId,
+    Iterable<int> indices,
+  ) {
+    if (current == null || current.tableId != tableId) return current;
+    final removed = indices.toSet();
+    if (removed.contains(current.colIndex)) return null;
+    var shift = 0;
+    for (final index in removed) {
+      if (index >= 0 && index < current.colIndex) shift++;
+    }
+    return (tableId: current.tableId, colIndex: current.colIndex - shift);
+  }
+
+  String? insertTableColumnAt(
+    String tableId,
+    int atCol,
+    String name,
+    DTOColumnRole role,
+  ) {
+    checkpointCoalesced();
+    try {
+      final updated = insertTableColumn(
+        tableId: tableId,
+        atCol: BigInt.from(atCol),
+        name: name,
+        role: columnRoleName(role),
+      );
+      _applyUpdatedTable(updated);
+      selectedColumn.value = selectedColumnAfterColumnInsert(
+        selectedColumn.value,
+        tableId,
+        atCol,
+      );
+      return null;
+    } catch (e) {
+      return _cleanError(e);
+    }
+  }
+
+  String? removeTableColumnsAt(String tableId, List<int> indices) {
+    if (indices.isEmpty) return null;
+    checkpointCoalesced();
+    try {
+      final updated = removeTableColumns(
+        tableId: tableId,
+        indices: Uint64List.fromList(indices),
+      );
+      _applyUpdatedTable(updated);
+      final current = selectedColumn.value;
+      if (current != null && current.tableId == tableId) {
+        final next = selectedColumnAfterColumnsRemoved(
+          current,
+          tableId,
+          indices,
+        );
+        if (next == null ||
+            next.colIndex < 0 ||
+            next.colIndex >= updated.columns.length) {
+          selectedColumn.value = null;
+        } else {
+          selectedColumn.value = next;
+        }
+      }
+      return null;
+    } catch (e) {
+      return _cleanError(e);
+    }
+  }
+
+  String? sortTableColumn(
+    String tableId,
+    int colIndex, {
+    required bool ascending,
+  }) {
+    checkpointCoalesced();
+    try {
+      _applyUpdatedTable(
+        sortTableByColumn(
+          tableId: tableId,
+          colIndex: BigInt.from(colIndex),
+          ascending: ascending,
+        ),
+      );
+      return null;
+    } catch (e) {
+      return _cleanError(e);
+    }
   }
 
   String? addTableColumn(String tableId, String name, DTOColumnRole role) {

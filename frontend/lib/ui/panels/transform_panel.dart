@@ -68,6 +68,7 @@ class TransformPanel extends StatelessWidget {
               colName: col.name,
               rowCount: rows,
               role: col.role,
+              data: col.data,
               textData: col.textData,
             ),
           ),
@@ -83,6 +84,7 @@ class ColumnTransformForm extends StatefulWidget {
   final String colName;
   final int rowCount;
   final DTOColumnRole role;
+  final List<double> data;
   final List<String> textData;
 
   const ColumnTransformForm({
@@ -92,6 +94,7 @@ class ColumnTransformForm extends StatefulWidget {
     required this.colName,
     required this.rowCount,
     required this.role,
+    required this.data,
     required this.textData,
   });
 
@@ -122,8 +125,11 @@ class _ColumnTransformFormState extends State<ColumnTransformForm> {
   @override
   void didUpdateWidget(covariant ColumnTransformForm oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.role != widget.role &&
-        widget.role != DTOColumnRole.text) {
+    final roleChanged = oldWidget.role != widget.role;
+    final tableChanged =
+        oldWidget.rowCount != widget.rowCount ||
+        !identical(oldWidget.data, widget.data);
+    if (widget.role != DTOColumnRole.text && (roleChanged || tableChanged)) {
       _reloadStats();
       _reloadPreview();
     }
