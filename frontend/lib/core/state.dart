@@ -1131,7 +1131,9 @@ class ProjectState {
       activeTable.value = updatedTable;
       tableDisplayName.value = updatedTable.name;
 
-      final parentGraph = _findParentOfNode(root!, tableId);
+      final parentGraph = root == null
+          ? null
+          : _findParentOfNode(root, tableId);
       if (parentGraph != null) {
         fetchTablesForGraph(parentGraph.id);
       }
@@ -1321,8 +1323,9 @@ class ProjectState {
 
     List<String> textData;
     if (isText || old.textData.isNotEmpty) {
-      final textLength =
-          old.textData.length > row ? old.textData.length : row + 1;
+      final textLength = old.textData.length > row
+          ? old.textData.length
+          : row + 1;
       final next = List<String>.filled(textLength, '');
       for (var i = 0; i < old.textData.length; i++) {
         next[i] = old.textData[i];
@@ -1368,18 +1371,20 @@ class ProjectState {
     final numeric = isText
         ? double.nan
         : (trimmed.isEmpty
-            ? double.nan
-            : (tryParseLocalized(trimmed) ?? double.nan));
+              ? double.nan
+              : (tryParseLocalized(trimmed) ?? double.nan));
     final rows = _tableRowCount(table);
     final inBounds = row < rows;
     if (inBounds) {
       if (isText) {
-        final current =
-            row < column.textData.length ? column.textData[row] : '';
+        final current = row < column.textData.length
+            ? column.textData[row]
+            : '';
         if (current == trimmed) return null;
       } else {
-        final current =
-            row < column.data.length ? column.data[row] : double.nan;
+        final current = row < column.data.length
+            ? column.data[row]
+            : double.nan;
         if (numeric.isNaN ? current.isNaN : numeric == current) return null;
       }
     }
@@ -1415,13 +1420,7 @@ class ProjectState {
     }
   }
 
-  String? clearTableCellsRange(
-    String tableId,
-    int r0,
-    int r1,
-    int c0,
-    int c1,
-  ) {
+  String? clearTableCellsRange(String tableId, int r0, int r1, int c0, int c1) {
     if (r0 < 0 || c0 < 0 || r0 > r1 || c0 > c1) return null;
     checkpointCoalesced();
     try {
@@ -1464,10 +1463,7 @@ class ProjectState {
     checkpointCoalesced();
     try {
       _applyUpdatedTable(
-        deleteTableRows(
-          tableId: tableId,
-          indices: Uint64List.fromList(valid),
-        ),
+        deleteTableRows(tableId: tableId, indices: Uint64List.fromList(valid)),
       );
       return null;
     } catch (e) {

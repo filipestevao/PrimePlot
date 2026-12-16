@@ -540,6 +540,156 @@ class _DataTablePanelState extends State<DataTablePanel> {
     );
   }
 
+  static bool _isTableBlank(DTODataTable table) {
+    for (final column in table.columns) {
+      if (column.role == DTOColumnRole.text) {
+        if (column.textData.any((value) => value.isNotEmpty)) return false;
+      } else if (column.data.any((value) => !value.isNaN)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static int _positiveMod(int value, int modulus) {
+    if (modulus <= 0) return 0;
+    final result = value % modulus;
+    return result < 0 ? result + modulus : result;
+  }
+
+  static double _rawNumberAt(DTODataTable table, int row, int col) {
+    if (row < 0 || col < 0 || col >= table.columns.length) return double.nan;
+    final column = table.columns[col];
+    if (column.role == DTOColumnRole.text) {
+      if (row >= column.textData.length) return double.nan;
+      return tryParseLocalized(column.textData[row]) ?? double.nan;
+    }
+    if (row >= column.data.length) return double.nan;
+    return column.data[row];
+  }
+
+  static String _rawTextAt(DTODataTable table, int row, int col) {
+    if (row < 0 || col < 0 || col >= table.columns.length) return '';
+    final column = table.columns[col];
+    if (column.role == DTOColumnRole.text) {
+      return row < column.textData.length ? column.textData[row] : '';
+    }
+    final value = row < column.data.length ? column.data[row] : double.nan;
+    return value.isNaN ? '' : formatEditableNumber(value);
+  }
+
+  static String _serializeTsvText(String text) {
+    if (text.contains('\t') ||
+        text.contains('\n') ||
+        text.contains('\r') ||
+        text.contains('"')) {
+      return '"${text.replaceAll('"', '""')}"';
+    }
+    return text;
+  }
+
+  static String _serializeTableSelectionTsv(
+    DTODataTable table,
+    CellRange range,
+  ) {
+    final buffer = StringBuffer();
+    for (var row = range.top; row <= range.bottom; row++) {
+      if (row > range.top) buffer.write('\n');
+      for (var col = range.left; col <= range.right; col++) {
+        if (col > range.left) buffer.write('\t');
+        final column = table.columns[col];
+        if (column.role == DTOColumnRole.text) {
+          final text = row < column.textData.length ? column.textData[row] : '';
+          buffer.write(_serializeTsvText(text));
+        } else {
+          final raw = row < column.data.length ? column.data[row] : double.nan;
+          buffer.write(raw.isNaN ? '' : formatEditableNumber(raw));
+        }
+      }
+    }
+    return buffer.toString();
+  }
+
+  static String _detectClipboardDelimiter(String text) {
+    var hasTab = false;
+    var hasSemicolon = false;
+    var hasComma = false;
+    var hasDot = false;
+    var inQuotes = false;
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (ch == '"') {
+        if (inQuotes && i + 1 < text.length && text[i + 1] == '"') {
+          i++;
+          continue;
+        }
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (inQuotes) continue;
+      if (ch == '\n') break;
+      if (ch == '\t') hasTab = true;
+      if (ch == ';') hasSemicolon = true;
+      if (ch == ',') hasComma = true;
+      if (ch == '.') hasDot = true;
+    }
+    if (hasTab) return '\t';
+    if (hasSemicolon) return ';';
+    if (hasComma && !hasDot) return ',';
+    return '\t';
+  }
+
+  /// Parses clipboard text into a rectangular cell grid (ragged rows are
+  /// padded by the paste handler). Supports tab/comma/semicolon delimiters
+  /// and `"..."` quoting with doubled quotes and embedded newlines/tabs.
+  static List<List<String>>? _parseClipboardGrid(String raw) {
+    if (raw.isEmpty) return null;
+    final text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final delimiter = _detectClipboardDelimiter(text);
+    final rows = <List<String>>[];
+    var currentRow = <String>[];
+    final field = StringBuffer();
+    var inQuotes = false;
+
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      if (inQuotes) {
+        if (ch == '"') {
+          if (i + 1 < text.length && text[i + 1] == '"') {
+            field.write('"');
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field.write(ch);
+        }
+        continue;
+      }
+      if (ch == '"' && field.isEmpty) {
+        inQuotes = true;
+      } else if (ch == delimiter) {
+        currentRow.add(field.toString());
+        field.clear();
+      } else if (ch == '\n') {
+        currentRow.add(field.toString());
+        field.clear();
+        rows.add(currentRow);
+        currentRow = <String>[];
+      } else {
+        field.write(ch);
+      }
+    }
+    if (field.isNotEmpty || currentRow.isNotEmpty) {
+      currentRow.add(field.toString());
+      rows.add(currentRow);
+    }
+    while (rows.isNotEmpty && rows.last.every((cell) => cell.isEmpty)) {
+      rows.removeLast();
+    }
+    return rows.isEmpty ? null : rows;
+  }
+
   Future<void> _handleCopy() async {
     final table = ProjectState.instance.activeTable.value;
     if (table == null) return;
@@ -754,9 +904,10 @@ class _DataTablePanelState extends State<DataTablePanel> {
         .floor()
         .clamp(0, math.max(0, displayRows - 1))
         .toInt();
-    final targetCol = _columnAtContentX(table, local.dx + horizontalOffset)
-        .clamp(0, table.columns.length - 1)
-        .toInt();
+    final targetCol = _columnAtContentX(
+      table,
+      local.dx + horizontalOffset,
+    ).clamp(0, table.columns.length - 1).toInt();
     final extension = _computeFillExtension(source, targetRow, targetCol);
     if (extension == _fillPreviewRange) return;
     setState(() => _fillPreviewRange = extension);
@@ -787,20 +938,10 @@ class _DataTablePanelState extends State<DataTablePanel> {
           source.right,
         );
       }
-      return CellRange(
-        targetRow,
-        source.left,
-        source.top - 1,
-        source.right,
-      );
+      return CellRange(targetRow, source.left, source.top - 1, source.right);
     }
     if (targetCol > source.right) {
-      return CellRange(
-        source.top,
-        source.right + 1,
-        source.bottom,
-        targetCol,
-      );
+      return CellRange(source.top, source.right + 1, source.bottom, targetCol);
     }
     return CellRange(source.top, targetCol, source.bottom, source.left - 1);
   }
@@ -820,8 +961,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
         if (column.role == DTOColumnRole.text) {
           for (var row = extension.top; row <= extension.bottom; row++) {
             final sourceRow =
-                source.top +
-                _positiveMod(row - source.top, source.height);
+                source.top + _positiveMod(row - source.top, source.height);
             patches.add(
               DTOCellPatch(
                 row: BigInt.from(row),
@@ -859,8 +999,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
             }
           } else {
             final sourceRow =
-                source.top +
-                _positiveMod(row - source.top, source.height);
+                source.top + _positiveMod(row - source.top, source.height);
             value = _rawNumberAt(table, sourceRow, col);
           }
           patches.add(
@@ -926,8 +1065,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
           }
 
           final sourceCol =
-              source.left +
-              _positiveMod(col - source.left, source.width);
+              source.left + _positiveMod(col - source.left, source.width);
           final sourceColumn = table.columns[sourceCol];
           if (targetIsText) {
             final text = sourceColumn.role == DTOColumnRole.text
@@ -959,10 +1097,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
       }
     }
     if (patches.isEmpty) return;
-    final err = ProjectState.instance.commitTableCellsBatch(
-      table.id,
-      patches,
-    );
+    final err = ProjectState.instance.commitTableCellsBatch(table.id, patches);
     if (err != null) {
       _snack('Fill failed: $err', error: true);
       return;
@@ -1792,29 +1927,50 @@ class _DataTablePanelState extends State<DataTablePanel> {
                         scrollDirection: Axis.horizontal,
                         child: SizedBox(
                           width: _columnsTotalWidth(tableData),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                          child: Stack(
                             children: [
-                              _buildHeaderRow(tableData, colCount),
-                              _buildHeaderDivider(),
-                              Expanded(
-                                child: Scrollbar(
-                                  controller: _verticalController,
-                                  thumbVisibility: true,
-                                  child: ListView.builder(
-                                    controller: _verticalController,
-                                    itemExtent: _rowHeight,
-                                    addAutomaticKeepAlives: false,
-                                    addRepaintBoundaries: true,
-                                    itemCount: displayRowCount,
-                                    itemBuilder: (context, rowIndex) {
-                                      return _buildDataRow(
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _buildHeaderRow(tableData, colCount),
+                                  _buildHeaderDivider(),
+                                  Expanded(
+                                    child: Scrollbar(
+                                      controller: _verticalController,
+                                      thumbVisibility: true,
+                                      child: ListView.builder(
+                                        controller: _verticalController,
+                                        itemExtent: _rowHeight,
+                                        addAutomaticKeepAlives: false,
+                                        addRepaintBoundaries: true,
+                                        itemCount: displayRowCount,
+                                        itemBuilder: (context, rowIndex) {
+                                          return _buildDataRow(
+                                            tableData,
+                                            rowIndex,
+                                            colCount,
+                                            isEditable,
+                                            selectionRange,
+                                            activeCell,
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Positioned(
+                                top: _headerHeight + 1.0,
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                child: ClipRect(
+                                  child: AnimatedBuilder(
+                                    animation: _verticalController,
+                                    builder: (context, child) {
+                                      return _buildGridOverlay(
                                         tableData,
-                                        rowIndex,
-                                        colCount,
                                         isEditable,
-                                        selectionRange,
-                                        activeCell,
                                       );
                                     },
                                   ),
@@ -2864,6 +3020,86 @@ class _DataTablePanelState extends State<DataTablePanel> {
   // ---------------------------------------------------------------------------
   // Data cells — two-mode display (formatTableCell) vs inline editor
   // ---------------------------------------------------------------------------
+
+  Widget _buildGridOverlay(DTODataTable tableData, bool isEditable) {
+    final verticalOffset = _verticalController.hasClients
+        ? _verticalController.offset
+        : 0.0;
+    final children = <Widget>[];
+
+    final preview = _fillPreviewRange;
+    if (preview != null && tableData.columns.isNotEmpty) {
+      final leftCol = preview.left.clamp(0, tableData.columns.length - 1);
+      final rightCol = preview.right.clamp(0, tableData.columns.length - 1);
+      if (leftCol <= rightCol) {
+        final left = _columnLeft(tableData, leftCol);
+        var width = 0.0;
+        for (var col = leftCol; col <= rightCol; col++) {
+          width += _colWidth(tableData, col);
+        }
+        final top = preview.top * _rowHeight - verticalOffset;
+        final height = preview.height * _rowHeight;
+        children.add(
+          Positioned(
+            left: left,
+            top: top,
+            width: width,
+            height: height,
+            child: IgnorePointer(
+              child: Container(
+                key: const ValueKey('table-fill-preview'),
+                decoration: BoxDecoration(
+                  color: PrimeTheme.primaryAccent.withValues(alpha: 0.22),
+                  border: Border.all(
+                    color: PrimeTheme.primaryAccent,
+                    width: 1.2,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
+    final range = _materializedSelectionRange(tableData);
+    if (range != null &&
+        isEditable &&
+        !_isEditing &&
+        _renamingCol == null &&
+        range.right < tableData.columns.length) {
+      final left =
+          _columnLeft(tableData, range.right) +
+          _colWidth(tableData, range.right) -
+          3.0;
+      final top = (range.bottom + 1) * _rowHeight - verticalOffset - 3.0;
+      children.add(
+        Positioned(
+          left: left,
+          top: top,
+          width: 6.0,
+          height: 6.0,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.precise,
+            child: Listener(
+              key: const ValueKey('table-fill-handle'),
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: _startFillDrag,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: PrimeTheme.primaryAccent,
+                  border: Border.all(color: Colors.white, width: 1.0),
+                  borderRadius: BorderRadius.circular(1.0),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Stack(clipBehavior: Clip.none, children: children);
+  }
 
   Widget _buildDataRow(
     DTODataTable tableData,
