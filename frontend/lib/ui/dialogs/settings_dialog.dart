@@ -204,7 +204,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         _ThemeOptionCard(
           themeId: 'primeplot',
           title: 'PrimePlot',
-          description: 'Bluish-slate dark interface — the PrimePlot look.',
+          description: 'Bluish-slate dark interface: the PrimePlot look.',
           accentColor: primeplotTokens.primaryAccent,
           panelColor: primeplotTokens.panelBackground,
           canvasColor: primeplotTokens.canvasBackground,
@@ -305,7 +305,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Display only — files export ungrouped so they stay machine-readable.',
+              'Display only. Files export ungrouped, so they stay machine-readable.',
               style: TextStyle(
                 fontSize: 11,
                 color: PrimeTheme.textSecondary,

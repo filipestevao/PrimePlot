@@ -83,7 +83,7 @@ class CustomTitleBar extends StatelessWidget {
                               final brand = version.isEmpty
                                   ? 'PrimePlot'
                                   : 'PrimePlot $version';
-                              final title = '— $name${dirty ? ' *' : ''}';
+                              final title = '$name${dirty ? ' *' : ''}';
                               // Mirror into the OS/taskbar title (fire-and-forget).
                               windowManager.setTitle('$brand $title');
                               return Text(

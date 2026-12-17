@@ -39,7 +39,7 @@ class StatusBar extends StatelessWidget {
         final dirty = st.isDirty.value ? ' *' : '';
         final coords = st.cursorCoords.value;
         final coordText = coords == null
-            ? 'X: —   Y: —'
+            ? 'X: -   Y: -'
             : 'X: ${_fmt(coords.dx)}   Y: ${_fmt(coords.dy)}';
         final category = st.cursorCategory.value;
         final barValue = st.cursorValue.value;

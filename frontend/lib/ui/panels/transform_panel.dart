@@ -504,7 +504,7 @@ class _ColumnTransformFormState extends State<ColumnTransformForm> {
   }
 
   static String _fmt(double v) {
-    if (v.isNaN) return '—';
+    if (v.isNaN) return '-';
     final a = v.abs();
     if (a != 0 && (a >= 100000 || a < 0.001)) {
       return groupDotted(v.toStringAsExponential(1));

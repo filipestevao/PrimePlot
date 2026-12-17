@@ -3329,7 +3329,7 @@ class _StatsPanel extends StatelessWidget {
   const _StatsPanel({required this.graphId});
 
   static String _fmt(double v) {
-    if (!v.isFinite) return '—';
+    if (!v.isFinite) return '-';
     final a = v.abs();
     if (a != 0 && (a >= 100000 || a < 0.001)) {
       return groupDotted(v.toStringAsExponential(1));

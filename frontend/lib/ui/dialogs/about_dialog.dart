@@ -182,7 +182,7 @@ class PrimeAboutDialog extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               Text(
-                'High-performance scientific desktop plotting application — '
+                'High-performance scientific desktop plotting application: '
                 'plot, customize, and export publication-quality figures.',
                 style: TextStyle(
                   fontSize: 12,

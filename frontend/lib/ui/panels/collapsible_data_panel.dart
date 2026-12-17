@@ -280,11 +280,11 @@ void showResizeTableDialog(BuildContext context, DTODataTable table) {
                   PrimeSelect<DTOColumnRole>(
                     value: role,
                     options: const {
-                      DTOColumnRole.x: 'X — horizontal axis',
-                      DTOColumnRole.y: 'Y — data series',
-                      DTOColumnRole.xError: '±X — horizontal error',
-                      DTOColumnRole.yError: '±Y — vertical error',
-                      DTOColumnRole.text: 'T — text / label',
+                      DTOColumnRole.x: 'X: horizontal axis',
+                      DTOColumnRole.y: 'Y: data series',
+                      DTOColumnRole.xError: '±X: horizontal error',
+                      DTOColumnRole.yError: '±Y: vertical error',
+                      DTOColumnRole.text: 'T: text / label',
                     },
                     onChanged: (v) => setDialogState(() => role = v),
                   ),

@@ -272,9 +272,9 @@ class _ExportDialogState extends State<ExportDialog>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _label('Format'),
-        const _DisabledRow(label: 'PNG', note: 'SVG — coming soon'),
+        const _DisabledRow(label: 'PNG', note: 'SVG (coming soon)'),
         const SizedBox(height: 10),
-        _label('Resolution (DPI) — 72 screen · 150 print · 300 publication'),
+        _label('Resolution (DPI): 72 screen · 150 print · 300 publication'),
         PrimeNumberField(
           value: _dpi,
           step: 10,
@@ -356,7 +356,7 @@ class _ExportDialogState extends State<ExportDialog>
 
   Widget _dataTab() {
     final targets = <String, String>{
-      'combined': 'All datasets — combined file',
+      'combined': 'All datasets: combined file',
       for (final d in widget.datasets) d.id: d.name,
     };
     if (!targets.containsKey(_dataTarget)) _dataTarget = 'combined';
@@ -368,7 +368,7 @@ class _ExportDialogState extends State<ExportDialog>
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(
-              'No active graph — select a graph first.',
+              'No active graph. Select a graph first.',
               style: TextStyle(
                   fontSize: 12, color: PrimeTheme.textSecondary),
             ),

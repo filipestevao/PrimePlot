@@ -128,7 +128,7 @@ class _PlotViewportState extends State<PlotViewport> {
     );
     st.hoveredPieSlice.value = index;
     st.cursorSlice.value =
-        '${slice.label} — $valueText (${formatPiePercent(slice.value, total)})';
+        '${slice.label}: $valueText (${formatPiePercent(slice.value, total)})';
   }
 
   /// Mirrors the crosshair data position to the status bar. Categorical bar

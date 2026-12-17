@@ -46,6 +46,9 @@ class _DataTablePanelState extends State<DataTablePanel> {
   static const int _minDisplayRows = 25;
 
   final GlobalKey _dataViewportKey = GlobalKey();
+  final GlobalKey _panelKey = GlobalKey();
+  final MenuController _columnMenuController = MenuController();
+  List<Widget> _columnMenuChildren = const <Widget>[];
   final Map<String, Map<int, double>> _columnWidthsByTable = {};
   bool _isDraggingCells = false;
   CellRange? _fillDragSource;
@@ -1814,47 +1817,56 @@ class _DataTablePanelState extends State<DataTablePanel> {
 
   @override
   Widget build(BuildContext context) {
-    return Listener(
-      onPointerMove: _handlePanelPointerMove,
-      onPointerUp: (_) => _endPointerDrag(),
-      onPointerCancel: (_) => _cancelPointerDrag(),
-      child: FocusScope(
-        node: _tableFocusScope,
-        child: Actions(
-          actions: <Type, Action<Intent>>{
-            NextFocusIntent: _DoNothingFocusAction(),
-            PreviousFocusIntent: _DoNothingFocusAction(),
-          },
-          child: Focus(
-            focusNode: _gridFocus,
-            onKeyEvent: _handleGridKeyEvent,
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () {
-                if (_renamingCol == null &&
-                    !_isEditing &&
-                    !_valueBarFocus.hasFocus) {
-                  _gridFocus.requestFocus();
-                }
-              },
-              child: ValueListenableBuilder<DTODataTable?>(
-                valueListenable: ProjectState.instance.activeTable,
-                builder: (context, tableData, child) {
-                  if (tableData == null) {
-                    return Center(
-                      child: Text(
-                        'No table selected.',
-                        style: TextStyle(color: PrimeTheme.textSecondary),
-                      ),
-                    );
+    return MenuAnchor(
+      controller: _columnMenuController,
+      style: _contextMenuStyle(),
+      menuChildren: _columnMenuChildren,
+      child: Listener(
+        key: _panelKey,
+        onPointerDown: (_) {
+          if (_columnMenuController.isOpen) _columnMenuController.close();
+        },
+        onPointerMove: _handlePanelPointerMove,
+        onPointerUp: (_) => _endPointerDrag(),
+        onPointerCancel: (_) => _cancelPointerDrag(),
+        child: FocusScope(
+          node: _tableFocusScope,
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              NextFocusIntent: _DoNothingFocusAction(),
+              PreviousFocusIntent: _DoNothingFocusAction(),
+            },
+            child: Focus(
+              focusNode: _gridFocus,
+              onKeyEvent: _handleGridKeyEvent,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () {
+                  if (_renamingCol == null &&
+                      !_isEditing &&
+                      !_valueBarFocus.hasFocus) {
+                    _gridFocus.requestFocus();
                   }
-                  return ValueListenableBuilder<bool>(
-                    valueListenable: ProjectState.instance.isTableEditable,
-                    builder: (context, isEditable, child) {
-                      return _buildGrid(tableData, isEditable);
-                    },
-                  );
                 },
+                child: ValueListenableBuilder<DTODataTable?>(
+                  valueListenable: ProjectState.instance.activeTable,
+                  builder: (context, tableData, child) {
+                    if (tableData == null) {
+                      return Center(
+                        child: Text(
+                          'No table selected.',
+                          style: TextStyle(color: PrimeTheme.textSecondary),
+                        ),
+                      );
+                    }
+                    return ValueListenableBuilder<bool>(
+                      valueListenable: ProjectState.instance.isTableEditable,
+                      builder: (context, isEditable, child) {
+                        return _buildGrid(tableData, isEditable);
+                      },
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -2270,11 +2282,11 @@ class _DataTablePanelState extends State<DataTablePanel> {
                     PrimeSelect<DTOColumnRole>(
                       value: role,
                       options: const {
-                        DTOColumnRole.x: 'X — horizontal axis',
-                        DTOColumnRole.y: 'Y — data series',
-                        DTOColumnRole.xError: '±X — horizontal error',
-                        DTOColumnRole.yError: '±Y — vertical error',
-                        DTOColumnRole.text: 'T — text / label',
+                        DTOColumnRole.x: 'X: horizontal axis',
+                        DTOColumnRole.y: 'Y: data series',
+                        DTOColumnRole.xError: '±X: horizontal error',
+                        DTOColumnRole.yError: '±Y: vertical error',
+                        DTOColumnRole.text: 'T: text / label',
                       },
                       onChanged: (v) => setDialogState(() => role = v),
                     ),
@@ -2874,11 +2886,88 @@ class _DataTablePanelState extends State<DataTablePanel> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _showColumnMenu(
-    Offset position,
+  MenuStyle _contextMenuStyle() => MenuStyle(
+    backgroundColor: WidgetStatePropertyAll(PrimeTheme.backgroundDark),
+    elevation: const WidgetStatePropertyAll(8),
+    shape: WidgetStatePropertyAll(
+      RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+    ),
+    padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 8)),
+    minimumSize: const WidgetStatePropertyAll(Size(180, 0)),
+  );
+
+  ButtonStyle _contextMenuButtonStyle({bool danger = false}) {
+    return ButtonStyle(
+      foregroundColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.disabled)) {
+          return PrimeTheme.textSecondary.withValues(alpha: 0.45);
+        }
+        return danger ? const Color(0xFFF87171) : PrimeTheme.textPrimary;
+      }),
+      iconColor: WidgetStatePropertyAll(PrimeTheme.textSecondary),
+      overlayColor: WidgetStatePropertyAll(
+        PrimeTheme.primaryAccent.withValues(alpha: 0.12),
+      ),
+      textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 12)),
+      minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 16),
+      ),
+      alignment: AlignmentDirectional.centerStart,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
+  Widget _columnMenuButton(
+    String label,
+    VoidCallback? onPressed, {
+    bool danger = false,
+  }) {
+    return MenuItemButton(
+      onPressed: onPressed,
+      style: _contextMenuButtonStyle(danger: danger),
+      child: Text(label),
+    );
+  }
+
+  Widget _columnSubmenuButton({
+    required String label,
+    required List<Widget> children,
+  }) {
+    return SubmenuButton(
+      style: _contextMenuButtonStyle(),
+      menuStyle: _contextMenuStyle(),
+      submenuIcon: WidgetStatePropertyAll(
+        Icon(Icons.arrow_right, size: 20, color: PrimeTheme.textSecondary),
+      ),
+      menuChildren: children,
+      child: Text(label),
+    );
+  }
+
+  Widget _checkedMenuButton(
+    String label,
+    bool checked,
+    VoidCallback? onPressed, {
+    bool danger = false,
+  }) {
+    return MenuItemButton(
+      onPressed: onPressed,
+      style: _contextMenuButtonStyle(danger: danger),
+      leadingIcon: checked
+          ? Icon(Icons.check, size: 14, color: PrimeTheme.primaryAccent)
+          : const SizedBox(width: 14, height: 14),
+      child: Text(label),
+    );
+  }
+
+  Widget _columnMenuDivider() =>
+      Divider(height: 8, thickness: 1, color: PrimeTheme.borderSide);
+
+  List<Widget> _buildColumnMenuChildren(
     DTODataTable tableData,
     int columnIndex,
-  ) async {
+  ) {
     final colCount = tableData.columns.length;
     final targetCols = _contextColumnIndices(tableData, columnIndex);
     final deleteLabel = targetCols.length > 1
@@ -2895,55 +2984,102 @@ class _DataTablePanelState extends State<DataTablePanel> {
       for (var i = 0; i < tableData.columns.length; i++)
         if (tableData.columns[i].role == DTOColumnRole.y) i,
     ];
-    final choice = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        position.dx,
-        position.dy,
-      ),
-      color: PrimeTheme.backgroundDark,
-      elevation: 8,
-      items: [
-        _menuItem('rename', 'Rename'),
-        if (isErrorColumn) ...[
-          const PopupMenuDivider(height: 8),
-          _menuItem('map_header', 'Map Error To', enabled: false),
-          _menuItem('map_auto', 'Map Error To: Auto'),
-          _menuItem(
-            'map_all',
-            'Map Error To: All Y Columns',
-            enabled: yColumns.length > 1,
-          ),
-          for (final yIndex in yColumns)
-            _menuItem(
-              'map_col_$yIndex',
-              'Map Error To: ${tableData.columns[yIndex].name}',
+    final props = _tablePropertiesFor(tableData);
+    final mappings = _tableMappingsFor(tableData, props);
+    final errorMapping = mappings.errorForColumn(columnIndex);
+
+    void run(String choice) {
+      _handleColumnMenuAction(tableData, columnIndex, targetCols, choice);
+    }
+
+    final items = <Widget>[_columnMenuButton('Rename', () => run('rename'))];
+    if (isErrorColumn) {
+      final mode = errorMapping?.mode ?? 'Auto';
+      final explicitTarget = errorMapping?.explicitTargetColIndex;
+      items.add(_columnMenuDivider());
+      items.add(
+        _columnSubmenuButton(
+          label: 'Map Error To',
+          children: [
+            _checkedMenuButton('Auto', mode == 'Auto', () => run('map_auto')),
+            _checkedMenuButton(
+              'All Y Columns',
+              mode == 'All',
+              yColumns.length > 1 ? () => run('map_all') : null,
             ),
-          _menuItem('map_none', 'Map Error To: None'),
+            for (final yIndex in yColumns)
+              _checkedMenuButton(
+                tableData.columns[yIndex].name,
+                mode == 'Column' && explicitTarget == yIndex,
+                () => run('map_col_$yIndex'),
+              ),
+            _checkedMenuButton('None', mode == 'None', () => run('map_none')),
+          ],
+        ),
+      );
+    }
+    items.add(_columnMenuDivider());
+    items.add(
+      _columnSubmenuButton(
+        label: 'Role',
+        children: [
+          for (final role in DTOColumnRole.values)
+            _checkedMenuButton(
+              '${_roleBadge(role)}: ${_roleName(role)}',
+              column.role == role,
+              () => run('role_${role.name}'),
+            ),
         ],
-        const PopupMenuDivider(height: 8),
-        for (final role in DTOColumnRole.values)
-          _menuItem(
-            'role_${role.name}',
-            'Role: ${_roleBadge(role)} — ${_roleName(role)}',
-          ),
-        const PopupMenuDivider(height: 8),
-        _menuItem('insert_left', 'Insert Column Left'),
-        _menuItem('insert_right', 'Insert Column Right'),
-        _menuItem('clear_cols', clearLabel),
-        const PopupMenuDivider(height: 8),
-        _menuItem('left', 'Move Left', enabled: columnIndex > 0),
-        _menuItem('right', 'Move Right', enabled: columnIndex < colCount - 1),
-        _menuItem('sort_asc', 'Sort Ascending'),
-        _menuItem('sort_desc', 'Sort Descending'),
-        _menuItem('transform', 'Transform Column…'),
-        const PopupMenuDivider(height: 8),
-        _menuItem('delete', deleteLabel, danger: true),
-      ],
+      ),
     );
-    if (choice == null || !mounted) return;
+    items.addAll([
+      _columnMenuDivider(),
+      _columnMenuButton('Insert Column Left', () => run('insert_left')),
+      _columnMenuButton('Insert Column Right', () => run('insert_right')),
+      _columnMenuButton(clearLabel, () => run('clear_cols')),
+      _columnMenuDivider(),
+      _columnMenuButton(
+        'Move Left',
+        columnIndex > 0 ? () => run('left') : null,
+      ),
+      _columnMenuButton(
+        'Move Right',
+        columnIndex < colCount - 1 ? () => run('right') : null,
+      ),
+      _columnMenuButton('Sort Ascending', () => run('sort_asc')),
+      _columnMenuButton('Sort Descending', () => run('sort_desc')),
+      _columnMenuButton('Transform Column…', () => run('transform')),
+      _columnMenuDivider(),
+      _columnMenuButton(deleteLabel, () => run('delete'), danger: true),
+    ]);
+    return items;
+  }
+
+  void _showColumnMenu(
+    Offset position,
+    DTODataTable tableData,
+    int columnIndex,
+  ) {
+    final box = _panelKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final localPosition = box.globalToLocal(position);
+    final children = _buildColumnMenuChildren(tableData, columnIndex);
+    setState(() {
+      _columnMenuChildren = children;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _columnMenuController.open(position: localPosition);
+    });
+  }
+
+  Future<void> _handleColumnMenuAction(
+    DTODataTable tableData,
+    int columnIndex,
+    List<int> targetCols,
+    String choice,
+  ) async {
+    if (!mounted) return;
     if (choice.startsWith('map_col_')) {
       final target = int.tryParse(choice.substring('map_col_'.length));
       if (target != null) {
@@ -2962,8 +3098,6 @@ class _DataTablePanelState extends State<DataTablePanel> {
         return;
       case 'map_none':
         _setErrorBinding(tableData, columnIndex, 'None');
-        return;
-      case 'map_header':
         return;
       case 'rename':
         _beginRename(tableData, columnIndex);
@@ -3030,15 +3164,15 @@ class _DataTablePanelState extends State<DataTablePanel> {
   static String _roleName(DTOColumnRole role) {
     switch (role) {
       case DTOColumnRole.x:
-        return 'X axis';
+        return 'horizontal axis';
       case DTOColumnRole.y:
-        return 'Y series';
+        return 'data series';
       case DTOColumnRole.xError:
-        return 'X error';
+        return 'horizontal error';
       case DTOColumnRole.yError:
-        return 'Y error';
+        return 'vertical error';
       case DTOColumnRole.text:
-        return 'Text';
+        return 'text / label';
     }
   }
 
