@@ -1599,7 +1599,12 @@ class _DataTablePanelState extends State<DataTablePanel> {
     // Type-to-replace: printable characters in Navigation mode start editing
     // with that character. Numeric columns only accept numeric glyphs so
     // shortcuts such as `?` (Shift+/) still reach MainLayout.
-    if (event is KeyDownEvent && !alt) {
+    //
+    // Never run this while the inline editor is focused. Windows delivers
+    // printable key events up the focus chain even when EditableText already
+    // handled the text input; re-entering edit mode here would replace the
+    // buffer with each new character ("1" -> "2" -> "3" ...).
+    if (!isEditing && event is KeyDownEvent && !alt) {
       final ch = event.character;
       if (ch != null &&
           _isPrintableChar(ch) &&
@@ -1896,109 +1901,119 @@ class _DataTablePanelState extends State<DataTablePanel> {
         children: [
           _buildValueBar(tableData, isEditable, selectionRange, activeCell),
           Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Fixed left `#` row-index gutter: sticky top header + virtual rows.
-                SizedBox(
-                  width: _indexColWidth,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildFixedHeaderCell('#', materializedRows, colCount),
-                      _buildHeaderDivider(),
-                      Expanded(
-                        child: ListView.builder(
-                          controller: _gutterController,
-                          itemExtent: _rowHeight,
-                          addAutomaticKeepAlives: false,
-                          addRepaintBoundaries: true,
-                          itemCount: displayRowCount,
-                          itemBuilder: (context, rowIndex) {
-                            final isRowSelected = _selection.isRowSelected(
-                              rowIndex,
-                            );
-                            return _buildRowIndexCell(
-                              tableData,
-                              rowIndex,
-                              isRowSelected,
-                              rowIndex >= materializedRows,
-                            );
-                          },
+            // Desktop ScrollBehavior auto-wraps every vertical Scrollable in
+            // a Scrollbar. Disable that here so the synchronized row-number
+            // gutter gets none, and the data grid keeps only its explicit
+            // horizontal and far-right vertical scrollbars.
+            child: ScrollConfiguration(
+              behavior: ScrollConfiguration.of(
+                context,
+              ).copyWith(scrollbars: false),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Fixed left `#` row-index gutter: sticky top header + virtual rows.
+                  SizedBox(
+                    width: _indexColWidth,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildFixedHeaderCell('#', materializedRows, colCount),
+                        _buildHeaderDivider(),
+                        Expanded(
+                          child: ListView.builder(
+                            controller: _gutterController,
+                            itemExtent: _rowHeight,
+                            addAutomaticKeepAlives: false,
+                            addRepaintBoundaries: true,
+                            itemCount: displayRowCount,
+                            itemBuilder: (context, rowIndex) {
+                              final isRowSelected = _selection.isRowSelected(
+                                rowIndex,
+                              );
+                              return _buildRowIndexCell(
+                                tableData,
+                                rowIndex,
+                                isRowSelected,
+                                rowIndex >= materializedRows,
+                              );
+                            },
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                // Horizontally scrollable data columns with sticky header row.
-                Expanded(
-                  child: SizedBox(
-                    key: _dataViewportKey,
-                    child: Scrollbar(
-                      controller: _horizontalController,
-                      thumbVisibility: true,
-                      child: SingleChildScrollView(
+                  // Horizontally scrollable data columns with sticky header row.
+                  Expanded(
+                    child: SizedBox(
+                      key: _dataViewportKey,
+                      child: Scrollbar(
                         controller: _horizontalController,
-                        scrollDirection: Axis.horizontal,
-                        child: SizedBox(
-                          width: _columnsTotalWidth(tableData),
-                          child: Stack(
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  _buildHeaderRow(tableData, colCount),
-                                  _buildHeaderDivider(),
-                                  Expanded(
-                                    child: Scrollbar(
-                                      controller: _verticalController,
-                                      thumbVisibility: true,
-                                      child: ListView.builder(
+                        thumbVisibility: true,
+                        child: SingleChildScrollView(
+                          controller: _horizontalController,
+                          scrollDirection: Axis.horizontal,
+                          child: SizedBox(
+                            width: _columnsTotalWidth(tableData),
+                            child: Stack(
+                              children: [
+                                Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    _buildHeaderRow(tableData, colCount),
+                                    _buildHeaderDivider(),
+                                    Expanded(
+                                      child: Scrollbar(
                                         controller: _verticalController,
-                                        itemExtent: _rowHeight,
-                                        addAutomaticKeepAlives: false,
-                                        addRepaintBoundaries: true,
-                                        itemCount: displayRowCount,
-                                        itemBuilder: (context, rowIndex) {
-                                          return _buildDataRow(
-                                            tableData,
-                                            rowIndex,
-                                            colCount,
-                                            isEditable,
-                                            selectionRange,
-                                            activeCell,
-                                          );
-                                        },
+                                        thumbVisibility: true,
+                                        child: ListView.builder(
+                                          controller: _verticalController,
+                                          itemExtent: _rowHeight,
+                                          addAutomaticKeepAlives: false,
+                                          addRepaintBoundaries: true,
+                                          itemCount: displayRowCount,
+                                          itemBuilder: (context, rowIndex) {
+                                            return _buildDataRow(
+                                              tableData,
+                                              rowIndex,
+                                              colCount,
+                                              isEditable,
+                                              selectionRange,
+                                              activeCell,
+                                            );
+                                          },
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                              Positioned(
-                                top: _headerHeight + 1.0,
-                                left: 0,
-                                right: 0,
-                                bottom: 0,
-                                child: ClipRect(
-                                  child: AnimatedBuilder(
-                                    animation: _verticalController,
-                                    builder: (context, child) {
-                                      return _buildGridOverlay(
-                                        tableData,
-                                        isEditable,
-                                      );
-                                    },
+                                  ],
+                                ),
+                                Positioned(
+                                  top: _headerHeight + 1.0,
+                                  left: 0,
+                                  right: 0,
+                                  bottom: 0,
+                                  child: ClipRect(
+                                    child: AnimatedBuilder(
+                                      animation: _verticalController,
+                                      builder: (context, child) {
+                                        return _buildGridOverlay(
+                                          tableData,
+                                          isEditable,
+                                        );
+                                      },
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           _buildHeaderDivider(),

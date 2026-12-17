@@ -4,6 +4,12 @@ All notable changes to PrimePlot will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.4.1] - 2026-12-17
+
+### Fixed
+- Typing in table cells on Windows no longer replaces the buffer with each new character.
+- Row-number gutter no longer shows its own vertical scrollbar; the grid keeps only the horizontal scrollbar and the far-right vertical scrollbar.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added
