@@ -308,6 +308,25 @@ impl GraphProperties {
     }
 }
 
+/// Explicit mapping for one `XError` / `YError` column.
+///
+/// `mode` is one of `"Auto"`, `"All"`, `"None"`, or `"Column"`. When
+/// `"Column"`, `target_col` holds the zero-based index of the target `Y`
+/// column. Stale entries are pruned by structural column mutations.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ErrorColumnBinding {
+    pub error_col: usize,
+    pub mode: String,
+    pub target_col: Option<usize>,
+}
+
+/// Per-series color override for a secondary `Y` column in a multi-Y table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SeriesColorOverride {
+    pub col_index: usize,
+    pub color: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TableProperties {
     pub legend_display_name: String,
@@ -352,6 +371,13 @@ pub struct TableProperties {
     /// Per-slice color overrides for Pie charts (empty = use `pie_palette`).
     #[serde(default)]
     pub slice_colors: Vec<String>,
+    /// Explicit error-column → target Y-column mappings. Missing entries
+    /// default to smart `"Auto"` pairing.
+    #[serde(default)]
+    pub error_bindings: Vec<ErrorColumnBinding>,
+    /// Per-series color overrides for secondary `Y` columns.
+    #[serde(default)]
+    pub y_series_colors: Vec<SeriesColorOverride>,
 }
 
 impl Default for TableProperties {
@@ -376,6 +402,8 @@ impl Default for TableProperties {
             fill_opacity: default_fill_opacity(),
             fill_color: None,
             slice_colors: Vec::new(),
+            error_bindings: Vec::new(),
+            y_series_colors: Vec::new(),
         }
     }
 }
@@ -844,6 +872,42 @@ mod tests {
     }
 
     #[test]
+    fn legacy_table_props_migrate_with_empty_column_bindings() {
+        // Pre-Step-F bundles carry no error_bindings or y_series_colors.
+        let legacy: TableProperties = serde_json::from_str(
+            r##"{"legend_display_name":"Series","line_style":"Full","line_thickness":2.5,"line_visible":true,"marker_type":"Circle","marker_visible":false,"line_color":"#1F77B4","marker_color":"#000000"}"##,
+        )
+        .unwrap();
+        assert!(legacy.error_bindings.is_empty());
+        assert!(legacy.y_series_colors.is_empty());
+
+        let fresh = TableProperties::default();
+        assert!(fresh.error_bindings.is_empty());
+        assert!(fresh.y_series_colors.is_empty());
+
+        // Round-trip explicit bindings / overrides.
+        let mut props = TableProperties::default();
+        props.error_bindings.push(ErrorColumnBinding {
+            error_col: 3,
+            mode: "Column".to_string(),
+            target_col: Some(1),
+        });
+        props.y_series_colors.push(SeriesColorOverride {
+            col_index: 2,
+            color: "#FF7F0E".to_string(),
+        });
+        let json = serde_json::to_string(&props).unwrap();
+        let decoded: TableProperties = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.error_bindings.len(), 1);
+        assert_eq!(decoded.error_bindings[0].error_col, 3);
+        assert_eq!(decoded.error_bindings[0].mode, "Column");
+        assert_eq!(decoded.error_bindings[0].target_col, Some(1));
+        assert_eq!(decoded.y_series_colors.len(), 1);
+        assert_eq!(decoded.y_series_colors[0].col_index, 2);
+        assert_eq!(decoded.y_series_colors[0].color, "#FF7F0E");
+    }
+
+    #[test]
     fn legacy_function_props_migrate_with_defaults() {
         // Pre-Step-4 bundles stored only {"equation": ...}.
         let legacy: FunctionProperties = serde_json::from_str(r#"{"equation":"x"}"#).unwrap();
@@ -898,8 +962,7 @@ mod tests {
         assert_eq!(table.fill_color, None);
         assert!(table.slice_colors.is_empty());
 
-        let function: FunctionProperties =
-            serde_json::from_str(r#"{"equation":"x"}"#).unwrap();
+        let function: FunctionProperties = serde_json::from_str(r#"{"equation":"x"}"#).unwrap();
         assert!(!function.fill_area);
         assert_eq!(function.fill_opacity, 0.25);
         assert_eq!(function.fill_color, None);

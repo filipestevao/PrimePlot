@@ -95,7 +95,7 @@ pub fn get_project_tree() -> ProjectNode {
 #[flutter_rust_bridge::frb(sync)]
 pub fn add_project_node(parent_id: String, name: String, node_type: NodeType) -> ProjectNode {
     let mut state = lock_or_recover(get_state());
-    
+
     let engine_type = match node_type {
         NodeType::Folder => EngineNodeType::Folder,
         NodeType::Dataset => EngineNodeType::Dataset,
@@ -103,7 +103,7 @@ pub fn add_project_node(parent_id: String, name: String, node_type: NodeType) ->
         NodeType::Function => EngineNodeType::Function,
         NodeType::Shape => EngineNodeType::Shape,
     };
-    
+
     let prefix = match node_type {
         NodeType::Folder => "folder",
         NodeType::Dataset => "table",
@@ -111,14 +111,14 @@ pub fn add_project_node(parent_id: String, name: String, node_type: NodeType) ->
         NodeType::Function => "function",
         NodeType::Shape => "shape",
     };
-    
+
     let new_id = generate_id(prefix);
     let new_node = EngineProjectNode::new(&new_id, &name, engine_type);
     let mut opt_node = Some(new_node);
-    
+
     // Attempt to insert into specified parent.
     state.insert_node_opt(&parent_id, &mut opt_node);
-    
+
     // If we failed to insert (parent not found or it's root but handled), append to root.
     if let Some(node) = opt_node.take() {
         state.add_child(node);
@@ -165,18 +165,18 @@ pub fn add_project_node(parent_id: String, name: String, node_type: NodeType) ->
             crate::api::properties::GraphProperties::default(),
         );
     }
-    
+
     state.clone().into()
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn move_project_node(node_id: String, new_parent_id: String) -> ProjectNode {
     let mut state = lock_or_recover(get_state());
-    
+
     if node_id == "root_1" {
         return state.clone().into();
     }
-    
+
     if let Some(node) = state.remove_node(&node_id) {
         let mut opt_node = Some(node);
         state.insert_node_opt(&new_parent_id, &mut opt_node);
@@ -185,7 +185,7 @@ pub fn move_project_node(node_id: String, new_parent_id: String) -> ProjectNode 
             state.add_child(node);
         }
     }
-    
+
     state.clone().into()
 }
 
@@ -210,10 +210,10 @@ pub fn reorder_project_children(
 #[flutter_rust_bridge::frb(sync)]
 pub fn delete_project_node(node_id: String) -> ProjectNode {
     let mut state = lock_or_recover(get_state());
-    
+
     if let Some(removed_node) = state.remove_node(&node_id) {
         let mut datasets_to_remove = Vec::new();
-        
+
         // Recursive collector to find all dataset IDs in the removed subtree
         fn collect_datasets(n: &EngineProjectNode, datasets: &mut Vec<String>) {
             if let EngineNodeType::Dataset = n.node_type {
@@ -224,20 +224,20 @@ pub fn delete_project_node(node_id: String) -> ProjectNode {
             }
         }
         collect_datasets(&removed_node, &mut datasets_to_remove);
-        
+
         let mut store = lock_or_recover(get_table_store());
         for id in datasets_to_remove {
             store.remove(&id);
         }
     }
-    
+
     state.clone().into()
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn update_table_from_raw(table_id: String, raw: String) {
     let mut new_dto = crate::api::data::parse_clipboard_table(raw);
-    
+
     let mut store = lock_or_recover(get_table_store());
     if let Some(existing_table) = store.get_mut(&table_id) {
         new_dto.name = existing_table.name.clone();
@@ -330,6 +330,91 @@ fn table_not_found(table_id: &str) -> String {
     format!("table '{table_id}' not found")
 }
 
+/// Remaps/prunes persisted error-column bindings and per-series color
+/// overrides after a structural column edit. `new_index_of` maps an old
+/// column index to its new index (`None` when the column was removed).
+fn remap_table_column_bindings(
+    table_id: &str,
+    new_index_of: impl Fn(usize) -> Option<usize>,
+    table: &EngineDataTable,
+) {
+    use crate::api::properties::{ErrorColumnBinding, SeriesColorOverride};
+    let mut props = crate::api::properties::get_table_properties(table_id.to_string());
+    let mut changed = false;
+
+    let old_bindings = std::mem::take(&mut props.error_bindings);
+    let mut bindings: Vec<ErrorColumnBinding> = Vec::new();
+    for binding in old_bindings {
+        let Some(new_error) = new_index_of(binding.error_col) else {
+            changed = true;
+            continue;
+        };
+        let is_error = table
+            .columns
+            .get(new_error)
+            .is_some_and(|c| matches!(c.role, EngineColumnRole::XError | EngineColumnRole::YError));
+        if !is_error {
+            changed = true;
+            continue;
+        }
+        let new_target = match binding.target_col {
+            Some(target) => {
+                let mapped = new_index_of(target);
+                let valid = mapped.is_some_and(|idx| {
+                    table
+                        .columns
+                        .get(idx)
+                        .is_some_and(|c| matches!(c.role, EngineColumnRole::Y))
+                });
+                if !valid {
+                    changed = true;
+                    continue;
+                }
+                mapped
+            }
+            None => None,
+        };
+        if new_error != binding.error_col || new_target != binding.target_col {
+            changed = true;
+        }
+        bindings.push(ErrorColumnBinding {
+            error_col: new_error,
+            mode: binding.mode,
+            target_col: new_target,
+        });
+    }
+    props.error_bindings = bindings;
+
+    let old_colors = std::mem::take(&mut props.y_series_colors);
+    let mut colors: Vec<SeriesColorOverride> = Vec::new();
+    for override_color in old_colors {
+        let Some(new_idx) = new_index_of(override_color.col_index) else {
+            changed = true;
+            continue;
+        };
+        let is_y = table
+            .columns
+            .get(new_idx)
+            .is_some_and(|c| matches!(c.role, EngineColumnRole::Y));
+        if !is_y || colors.iter().any(|c| c.col_index == new_idx) {
+            changed = true;
+            continue;
+        }
+        if new_idx != override_color.col_index {
+            changed = true;
+        }
+        colors.push(SeriesColorOverride {
+            col_index: new_idx,
+            color: override_color.color,
+        });
+    }
+    props.y_series_colors = colors;
+
+    if changed {
+        crate::api::properties::set_table_properties(table_id.to_string(), props);
+    }
+}
+
 /// Appends a blank column (NaN-filled to the current row count).
 #[flutter_rust_bridge::frb(sync)]
 pub fn add_column(
@@ -367,12 +452,28 @@ pub fn remove_column(
     table_id: String,
     col_index: usize,
 ) -> Result<crate::api::data::DTODataTable, String> {
-    let mut store = lock_or_recover(get_table_store());
-    let table = store
-        .get_mut(&table_id)
-        .ok_or_else(|| table_not_found(&table_id))?;
-    table.remove_column(col_index)?;
-    Ok(table.clone().into())
+    let updated = {
+        let mut store = lock_or_recover(get_table_store());
+        let table = store
+            .get_mut(&table_id)
+            .ok_or_else(|| table_not_found(&table_id))?;
+        table.remove_column(col_index)?;
+        table.clone()
+    };
+    remap_table_column_bindings(
+        &table_id,
+        |old| {
+            if old == col_index {
+                None
+            } else if old > col_index {
+                Some(old - 1)
+            } else {
+                Some(old)
+            }
+        },
+        &updated,
+    );
+    Ok(updated.into())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -396,12 +497,16 @@ pub fn set_column_role(
     role: String,
 ) -> Result<crate::api::data::DTODataTable, String> {
     let role = parse_engine_role(&role)?;
-    let mut store = lock_or_recover(get_table_store());
-    let table = store
-        .get_mut(&table_id)
-        .ok_or_else(|| table_not_found(&table_id))?;
-    table.set_column_role(col_index, role)?;
-    Ok(table.clone().into())
+    let updated = {
+        let mut store = lock_or_recover(get_table_store());
+        let table = store
+            .get_mut(&table_id)
+            .ok_or_else(|| table_not_found(&table_id))?;
+        table.set_column_role(col_index, role)?;
+        table.clone()
+    };
+    remap_table_column_bindings(&table_id, Some, &updated);
+    Ok(updated.into())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -410,12 +515,30 @@ pub fn reorder_column(
     old_index: usize,
     new_index: usize,
 ) -> Result<crate::api::data::DTODataTable, String> {
-    let mut store = lock_or_recover(get_table_store());
-    let table = store
-        .get_mut(&table_id)
-        .ok_or_else(|| table_not_found(&table_id))?;
-    table.move_column(old_index, new_index)?;
-    Ok(table.clone().into())
+    let updated = {
+        let mut store = lock_or_recover(get_table_store());
+        let table = store
+            .get_mut(&table_id)
+            .ok_or_else(|| table_not_found(&table_id))?;
+        table.move_column(old_index, new_index)?;
+        table.clone()
+    };
+    remap_table_column_bindings(
+        &table_id,
+        |old| {
+            Some(if old == old_index {
+                new_index
+            } else if old_index < new_index && old > old_index && old <= new_index {
+                old - 1
+            } else if new_index < old_index && old >= new_index && old < old_index {
+                old + 1
+            } else {
+                old
+            })
+        },
+        &updated,
+    );
+    Ok(updated.into())
 }
 
 /// Appends `count` blank columns (NaN-filled to the current row count).
@@ -581,26 +704,34 @@ pub fn insert_table_column(
     if clean.is_empty() {
         return Err("column name must not be empty".to_string());
     }
-    let mut store = lock_or_recover(get_table_store());
-    let table = store
-        .get_mut(&table_id)
-        .ok_or_else(|| table_not_found(&table_id))?;
-    let rows = table.row_count();
-    let is_text = matches!(role, EngineColumnRole::Text);
-    table.insert_column(
-        at_col,
-        EngineDataColumn {
-            name: clean.to_string(),
-            role,
-            data: vec![f64::NAN; rows],
-            text_data: if is_text {
-                vec![String::new(); rows]
-            } else {
-                Vec::new()
+    let updated = {
+        let mut store = lock_or_recover(get_table_store());
+        let table = store
+            .get_mut(&table_id)
+            .ok_or_else(|| table_not_found(&table_id))?;
+        let rows = table.row_count();
+        let is_text = matches!(role, EngineColumnRole::Text);
+        table.insert_column(
+            at_col,
+            EngineDataColumn {
+                name: clean.to_string(),
+                role,
+                data: vec![f64::NAN; rows],
+                text_data: if is_text {
+                    vec![String::new(); rows]
+                } else {
+                    Vec::new()
+                },
             },
-        },
-    )?;
-    Ok(table.clone().into())
+        )?;
+        table.clone()
+    };
+    remap_table_column_bindings(
+        &table_id,
+        |old| Some(if old >= at_col { old + 1 } else { old }),
+        &updated,
+    );
+    Ok(updated.into())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -608,12 +739,29 @@ pub fn remove_table_columns(
     table_id: String,
     indices: Vec<usize>,
 ) -> Result<crate::api::data::DTODataTable, String> {
-    let mut store = lock_or_recover(get_table_store());
-    let table = store
-        .get_mut(&table_id)
-        .ok_or_else(|| table_not_found(&table_id))?;
-    table.remove_columns(indices)?;
-    Ok(table.clone().into())
+    let mut unique = indices.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    let updated = {
+        let mut store = lock_or_recover(get_table_store());
+        let table = store
+            .get_mut(&table_id)
+            .ok_or_else(|| table_not_found(&table_id))?;
+        table.remove_columns(indices)?;
+        table.clone()
+    };
+    remap_table_column_bindings(
+        &table_id,
+        |old| {
+            if unique.contains(&old) {
+                return None;
+            }
+            let removed_before = unique.iter().filter(|&&i| i < old).count();
+            Some(old - removed_before)
+        },
+        &updated,
+    );
+    Ok(updated.into())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -1151,6 +1299,172 @@ mod tests {
         assert_eq!(get_table("coltest_1".to_string()).columns.len(), 2);
 
         restore_tables_engine(saved);
+    }
+
+    #[test]
+    fn column_mutations_remap_error_bindings_and_y_colors() {
+        use crate::api::properties::{ErrorColumnBinding, SeriesColorOverride, TableProperties};
+
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tables = snapshot_tables_engine();
+        let saved_props = crate::api::properties::snapshot_table_props();
+
+        let mut t = EngineDataTable::new("colbind_1", "Bindings");
+        for (name, role) in [
+            ("X", EngineColumnRole::X),
+            ("Y1", EngineColumnRole::Y),
+            ("Y2", EngineColumnRole::Y),
+            ("EY", EngineColumnRole::YError),
+            ("EX", EngineColumnRole::XError),
+        ] {
+            t.add_column(DataColumn {
+                name: name.to_string(),
+                role,
+                data: vec![1.0, 2.0],
+                text_data: Vec::new(),
+            });
+        }
+        lock_or_recover(get_table_store()).insert("colbind_1".to_string(), t);
+        let mut props = TableProperties::default();
+        props.error_bindings = vec![
+            ErrorColumnBinding {
+                error_col: 3,
+                mode: "Auto".to_string(),
+                target_col: None,
+            },
+            ErrorColumnBinding {
+                error_col: 4,
+                mode: "Column".to_string(),
+                target_col: Some(2),
+            },
+        ];
+        props.y_series_colors = vec![
+            SeriesColorOverride {
+                col_index: 1,
+                color: "#111111".to_string(),
+            },
+            SeriesColorOverride {
+                col_index: 2,
+                color: "#222222".to_string(),
+            },
+        ];
+        crate::api::properties::set_table_properties("colbind_1".to_string(), props);
+
+        // Insert at index 1 shifts all later bindings/colors by +1.
+        insert_table_column(
+            "colbind_1".to_string(),
+            1,
+            "Ins".to_string(),
+            "Y".to_string(),
+        )
+        .unwrap();
+        let props = crate::api::properties::get_table_properties("colbind_1".to_string());
+        assert_eq!(props.error_bindings[0].error_col, 4);
+        assert_eq!(props.error_bindings[1].error_col, 5);
+        assert_eq!(props.error_bindings[1].target_col, Some(3));
+        assert_eq!(
+            props.y_series_colors,
+            vec![
+                SeriesColorOverride {
+                    col_index: 2,
+                    color: "#111111".to_string(),
+                },
+                SeriesColorOverride {
+                    col_index: 3,
+                    color: "#222222".to_string(),
+                },
+            ]
+        );
+
+        // Move Y1 (index 2) to index 4; Y2 shifts 3->2, EY 4->3, EX 5->5.
+        reorder_column("colbind_1".to_string(), 2, 4).unwrap();
+        let props = crate::api::properties::get_table_properties("colbind_1".to_string());
+        assert_eq!(props.error_bindings[0].error_col, 3);
+        assert_eq!(props.error_bindings[1].error_col, 5);
+        assert_eq!(props.error_bindings[1].target_col, Some(2));
+        assert_eq!(
+            props.y_series_colors,
+            vec![
+                SeriesColorOverride {
+                    col_index: 4,
+                    color: "#111111".to_string(),
+                },
+                SeriesColorOverride {
+                    col_index: 2,
+                    color: "#222222".to_string(),
+                },
+            ]
+        );
+
+        // Changing the bound target Y2 (index 2) to X prunes its binding and
+        // color override.
+        set_column_role("colbind_1".to_string(), 2, "X".to_string()).unwrap();
+        let props = crate::api::properties::get_table_properties("colbind_1".to_string());
+        assert_eq!(props.error_bindings.len(), 1);
+        assert_eq!(props.error_bindings[0].error_col, 3);
+        assert_eq!(props.error_bindings[0].target_col, None);
+        assert_eq!(
+            props.y_series_colors,
+            vec![SeriesColorOverride {
+                col_index: 4,
+                color: "#111111".to_string(),
+            }]
+        );
+
+        // Removing EY (index 3) removes its binding and shifts Y1/EX.
+        remove_column("colbind_1".to_string(), 3).unwrap();
+        let props = crate::api::properties::get_table_properties("colbind_1".to_string());
+        assert!(props.error_bindings.is_empty());
+        assert_eq!(props.y_series_colors[0].col_index, 3);
+
+        // Changing Y1 (now index 3) to X drops the stale color override.
+        set_column_role("colbind_1".to_string(), 3, "X".to_string()).unwrap();
+        let props = crate::api::properties::get_table_properties("colbind_1".to_string());
+        assert!(props.y_series_colors.is_empty());
+
+        // Multi-column removal remaps surviving bindings.
+        let mut t2 = EngineDataTable::new("colbind_2", "Bindings2");
+        for (name, role) in [
+            ("X", EngineColumnRole::X),
+            ("Y", EngineColumnRole::Y),
+            ("EY", EngineColumnRole::YError),
+            ("EX", EngineColumnRole::XError),
+        ] {
+            t2.add_column(DataColumn {
+                name: name.to_string(),
+                role,
+                data: vec![1.0, 2.0],
+                text_data: Vec::new(),
+            });
+        }
+        lock_or_recover(get_table_store()).insert("colbind_2".to_string(), t2);
+        let mut p2 = TableProperties::default();
+        p2.error_bindings = vec![
+            ErrorColumnBinding {
+                error_col: 2,
+                mode: "None".to_string(),
+                target_col: None,
+            },
+            ErrorColumnBinding {
+                error_col: 3,
+                mode: "All".to_string(),
+                target_col: None,
+            },
+        ];
+        p2.y_series_colors = vec![SeriesColorOverride {
+            col_index: 1,
+            color: "#333333".to_string(),
+        }];
+        crate::api::properties::set_table_properties("colbind_2".to_string(), p2);
+        remove_table_columns("colbind_2".to_string(), vec![2]).unwrap();
+        let props = crate::api::properties::get_table_properties("colbind_2".to_string());
+        assert_eq!(props.error_bindings.len(), 1);
+        assert_eq!(props.error_bindings[0].error_col, 2);
+        assert_eq!(props.error_bindings[0].mode, "All");
+        assert_eq!(props.y_series_colors[0].col_index, 1);
+
+        restore_tables_engine(saved_tables);
+        crate::api::properties::restore_table_props(saved_props);
     }
 
     #[test]

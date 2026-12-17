@@ -6,7 +6,7 @@
 //! wrapper refreshes state + dirty flag. NaN cells propagate (stay NaN).
 
 use crate::api::data::DTODataTable;
-use data_engine::table::ColumnRole as EngineColumnRole;
+use data_engine::table::{ColumnRole as EngineColumnRole, DataColumn};
 
 /// Per-column summary statistics (finite values only, except `nan_count`).
 #[derive(Clone, Debug)]
@@ -296,15 +296,20 @@ pub fn get_graph_statistics(graph_id: String) -> Vec<SeriesStatistics> {
             Some(t) => t,
             None => continue,
         };
-        let ycol = table
+        let explicit_y: Vec<&DataColumn> = table
             .columns
             .iter()
-            .find(|c| matches!(c.role, EngineColumnRole::Y))
-            .or(table.columns.get(1).or(table.columns.first()));
-        let ycol = match ycol {
-            Some(y) => y,
-            None => continue,
+            .filter(|c| matches!(c.role, EngineColumnRole::Y))
+            .collect();
+        let fallback_y = table.columns.get(1).or(table.columns.first());
+        let ycols: Vec<&DataColumn> = if explicit_y.is_empty() {
+            fallback_y.into_iter().collect()
+        } else {
+            explicit_y
         };
+        if ycols.is_empty() {
+            continue;
+        }
         let xcol = table
             .columns
             .iter()
@@ -313,60 +318,75 @@ pub fn get_graph_statistics(graph_id: String) -> Vec<SeriesStatistics> {
             .columns
             .iter()
             .find(|c| matches!(c.role, EngineColumnRole::Text));
-        let (len, xsource) = if let Some(x) = xcol {
-            (x.data.len().min(ycol.data.len()), XSource::Column(&x.data))
-        } else if let Some(t) = text_x {
-            // Categorical `[Text, Y]` tables use 1-based row indices for the
-            // X extent so the statistics HUD still reports Y ranges.
-            (t.text_data.len().min(ycol.data.len()), XSource::Index)
-        } else if let Some(first) = table.columns.first() {
-            (
-                first.data.len().min(ycol.data.len()),
-                XSource::Column(&first.data),
-            )
-        } else {
-            continue;
-        };
-        let mut min_x = f64::INFINITY;
-        let mut max_x = f64::NEG_INFINITY;
-        let mut min_y = f64::INFINITY;
-        let mut max_y = f64::NEG_INFINITY;
-        let mut n = 0usize;
-        for i in 0..len {
-            let x = match xsource {
-                XSource::Column(xs) => xs[i],
-                XSource::Index => (i + 1) as f64,
+        let first_numeric = table.columns.first();
+
+        for ycol in ycols {
+            let (len, xsource) = if let Some(x) = xcol {
+                (x.data.len().min(ycol.data.len()), XSource::Column(&x.data))
+            } else if let Some(t) = text_x {
+                // Categorical `[Text, Y]` tables use 1-based row indices for
+                // the X extent so the statistics HUD still reports Y ranges.
+                (t.text_data.len().min(ycol.data.len()), XSource::Index)
+            } else if let Some(first) = first_numeric {
+                (
+                    first.data.len().min(ycol.data.len()),
+                    XSource::Column(&first.data),
+                )
+            } else {
+                continue;
             };
-            let y = ycol.data[i];
-            if !x.is_finite() || !y.is_finite() {
+            let mut min_x = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut min_y = f64::INFINITY;
+            let mut max_y = f64::NEG_INFINITY;
+            let mut n = 0usize;
+            for i in 0..len {
+                let x = match xsource {
+                    XSource::Column(xs) => xs[i],
+                    XSource::Index => (i + 1) as f64,
+                };
+                let y = ycol.data[i];
+                if !x.is_finite() || !y.is_finite() {
+                    continue;
+                }
+                n += 1;
+                if x < min_x {
+                    min_x = x;
+                }
+                if x > max_x {
+                    max_x = x;
+                }
+                if y < min_y {
+                    min_y = y;
+                }
+                if y > max_y {
+                    max_y = y;
+                }
+            }
+            if n == 0 {
                 continue;
             }
-            n += 1;
-            if x < min_x {
-                min_x = x;
-            }
-            if x > max_x {
-                max_x = x;
-            }
-            if y < min_y {
-                min_y = y;
-            }
-            if y > max_y {
-                max_y = y;
-            }
+            let name = if table
+                .columns
+                .iter()
+                .filter(|c| matches!(c.role, EngineColumnRole::Y))
+                .count()
+                > 1
+            {
+                format!("{} · {}", table.name, ycol.name)
+            } else {
+                table.name.clone()
+            };
+            out.push(SeriesStatistics {
+                table_id: child.id.clone(),
+                name,
+                min_x,
+                max_x,
+                min_y,
+                max_y,
+                n_points: n,
+            });
         }
-        if n == 0 {
-            continue;
-        }
-        out.push(SeriesStatistics {
-            table_id: child.id.clone(),
-            name: table.name.clone(),
-            min_x,
-            max_x,
-            min_y,
-            max_y,
-            n_points: n,
-        });
     }
     out
 }
@@ -573,6 +593,57 @@ mod tests {
         assert_eq!(stats[0].n_points, 2);
         assert_eq!((stats[0].min_x, stats[0].max_x), (1.0, 3.0));
         assert_eq!((stats[0].min_y, stats[0].max_y), (7.0, 19.0));
+
+        crate::api::project::restore_tree_engine(saved_tree);
+        crate::api::project::restore_tables_engine(saved_tables);
+    }
+
+    #[test]
+    fn graph_statistics_emit_every_y_column() {
+        use data_engine::NodeType as EngineNodeType;
+        use data_engine::ProjectNode as EngineProjectNode;
+
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tree = crate::api::project::snapshot_tree_engine();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+
+        let mut root = EngineProjectNode::new("root_1", "W", EngineNodeType::Folder);
+        let mut graph = EngineProjectNode::new("g_multi_stats", "G", EngineNodeType::Plot);
+        graph.add_child(EngineProjectNode::new(
+            "t_multi_stats",
+            "Multi",
+            EngineNodeType::Dataset,
+        ));
+        root.add_child(graph);
+        crate::api::project::restore_tree_engine(root);
+
+        let mut t = EngineDataTable::new("t_multi_stats", "Multi");
+        for (name, role, data) in [
+            ("X", EngineColumnRole::X, vec![0.0, 1.0, 2.0]),
+            ("Y1", EngineColumnRole::Y, vec![1.0, 2.0, f64::NAN]),
+            ("Y2", EngineColumnRole::Y, vec![10.0, 5.0, 20.0]),
+        ] {
+            t.add_column(DataColumn {
+                name: name.to_string(),
+                role,
+                data,
+                text_data: Vec::new(),
+            });
+        }
+        crate::api::project::lock_table_store().insert("t_multi_stats".to_string(), t);
+
+        let stats = get_graph_statistics("g_multi_stats".to_string());
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats[0].name, "Multi · Y1");
+        assert_eq!(
+            (stats[0].min_y, stats[0].max_y, stats[0].n_points),
+            (1.0, 2.0, 2)
+        );
+        assert_eq!(stats[1].name, "Multi · Y2");
+        assert_eq!(
+            (stats[1].min_y, stats[1].max_y, stats[1].n_points),
+            (5.0, 20.0, 3)
+        );
 
         crate::api::project::restore_tree_engine(saved_tree);
         crate::api::project::restore_tables_engine(saved_tables);

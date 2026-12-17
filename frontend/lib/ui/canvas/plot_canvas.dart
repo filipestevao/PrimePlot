@@ -17,6 +17,7 @@ import '../../src/rust/api/palettes.dart';
 import '../../src/rust/api/project.dart';
 import '../../src/rust/api/properties.dart';
 import '../../src/rust/api/transforms.dart';
+import 'column_mapping.dart';
 import 'plot_geometry.dart';
 import 'plot_viewport.dart';
 import 'series_order.dart';
@@ -58,6 +59,36 @@ bool _rowIsEmpty(DTODataTable table, int row) {
     }
   }
   return true;
+}
+
+TableProperties _tablePropertiesOrDefault(String nodeId, String tableName) {
+  try {
+    return getTableProperties(nodeId: nodeId);
+  } catch (_) {
+    return TableProperties(
+      legendDisplayName: tableName,
+      lineStyle: 'Full',
+      lineThickness: 2.5,
+      lineVisible: true,
+      markerType: 'Circle',
+      markerVisible: false,
+      lineColor: '#1F77B4',
+      markerColor: '#000000',
+      markerSize: 4.0,
+      legendLatex: false,
+      showErrorBars: true,
+      errorBarColor: null,
+      seriesType: 'Auto',
+      barBorderColor: null,
+      barFillOpacity: 0.8,
+      fillArea: false,
+      fillOpacity: 0.25,
+      fillColor: null,
+      sliceColors: const <String>[],
+      errorBindings: const <ErrorColumnBinding>[],
+      ySeriesColors: const <SeriesColorOverride>[],
+    );
+  }
 }
 
 Color _parseColor(String value, Color fallback) {
@@ -200,28 +231,52 @@ double _legendReservedRight(
   return layout.boxWidth + layout.padding * 2;
 }
 
-/// A Table child resolved to canvas-ready columns before the ordered pass.
-class _ResolvedTable {
-  const _ResolvedTable({
+/// One resolved Y column of a table: row-aligned values/errors for Bar and
+/// compacted finite pairs/errors for XY, with its resolved series color.
+class _ResolvedYColumn {
+  const _ResolvedYColumn({
+    required this.yColIndex,
     required this.name,
+    required this.values,
+    required this.xErrorsRaw,
+    required this.yErrorsRaw,
     required this.xs,
     required this.ys,
     required this.xErrors,
     required this.yErrors,
+    required this.colorHex,
+  });
+
+  final int yColIndex;
+  final String name;
+  final List<double> values;
+  final List<double> xErrorsRaw;
+  final List<double> yErrorsRaw;
+  final List<double> xs;
+  final List<double> ys;
+  final List<double> xErrors;
+  final List<double> yErrors;
+  final String colorHex;
+}
+
+/// A Table child resolved to canvas-ready columns before the ordered pass.
+class _ResolvedTable {
+  const _ResolvedTable({
+    required this.name,
+    required this.props,
+    required this.xs,
     required this.labels,
     required this.xRaw,
     required this.yColumns,
-    required this.xErrorsRaw,
-    required this.yErrorsRaw,
     required this.rowCount,
     required this.hasTextColumn,
   });
 
   final String name;
+  final TableProperties props;
+
+  /// Finite X values from every resolved Y series (function domain envelope).
   final List<double> xs;
-  final List<double> ys;
-  final List<double> xErrors;
-  final List<double> yErrors;
 
   /// Row-aligned category labels (Text → formatted X → `"1..N"`).
   final List<String> labels;
@@ -229,14 +284,8 @@ class _ResolvedTable {
   /// Row-aligned numeric X values (`NaN` for Text cells).
   final List<double> xRaw;
 
-  /// Every Y-role column, row-aligned. Wide tables contribute one bar
-  /// series per Y column.
-  final List<({String name, List<double> values})> yColumns;
-
-  /// Row-aligned error magnitudes (never compacted), one pair per source
-  /// column. Empty when the table has no matching error column.
-  final List<double> xErrorsRaw;
-  final List<double> yErrorsRaw;
+  /// Every resolved Y column with its own errors and series color.
+  final List<_ResolvedYColumn> yColumns;
 
   final int rowCount;
 
@@ -425,35 +474,22 @@ class PlotCanvas extends StatelessWidget {
                     final tableNames = <String>[];
                     final resolvedTables = <String, _ResolvedTable>{};
                     for (final tableData in toPlotScoped) {
-                      DTODataColumn? xCol;
-                      DTODataColumn? xErrCol;
-                      DTODataColumn? yErrCol;
-                      DTODataColumn? textCol;
-                      final yColumns = <DTODataColumn>[];
-                      for (final col in tableData.columns) {
-                        if (col.role == DTOColumnRole.x && xCol == null) {
-                          xCol = col;
-                        }
-                        if (col.role == DTOColumnRole.y) yColumns.add(col);
-                        if (col.role == DTOColumnRole.xError &&
-                            xErrCol == null) {
-                          xErrCol = col;
-                        }
-                        if (col.role == DTOColumnRole.yError &&
-                            yErrCol == null) {
-                          yErrCol = col;
-                        }
-                        if (col.role == DTOColumnRole.text && textCol == null) {
-                          textCol = col;
-                        }
-                      }
-                      xCol ??= tableData.columns[0];
-                      final yCol = yColumns.isNotEmpty
-                          ? yColumns.first
-                          : (tableData.columns.length > 1
-                                ? tableData.columns[1]
-                                : tableData.columns[0]);
-                      if (yColumns.isEmpty) yColumns.add(yCol);
+                      if (tableData.columns.isEmpty) continue;
+                      final props = _tablePropertiesOrDefault(
+                        tableData.id,
+                        tableData.name,
+                      );
+                      final mappings = resolveTableSeriesMappings(
+                        tableData,
+                        props,
+                        graphPalette: _fallbackPiePalette,
+                      );
+                      final xCol = mappings.xColIndex != null
+                          ? tableData.columns[mappings.xColIndex!]
+                          : tableData.columns[0];
+                      final textCol = mappings.textColIndex != null
+                          ? tableData.columns[mappings.textColIndex!]
+                          : null;
 
                       // Ignore trailing all-empty rows so starter tables do
                       // not render blank bar categories.
@@ -492,52 +528,76 @@ class PlotCanvas extends StatelessWidget {
                         );
                       }
 
-                      final xClean = <double>[];
-                      final yClean = <double>[];
-                      final xErrClean = <double>[];
-                      final yErrClean = <double>[];
-                      final xErrData = xErrCol?.data;
-                      final yErrData = yErrCol?.data;
-                      var hasXErr = false;
-                      var hasYErr = false;
-                      final len = math.min(xCol.data.length, yCol.data.length);
-                      for (var i = 0; i < len; i++) {
-                        if (!xCol.data[i].isNaN && !yCol.data[i].isNaN) {
-                          xClean.add(xCol.data[i]);
-                          yClean.add(yCol.data[i]);
-                          final xErr = xErrData != null && i < xErrData.length
-                              ? xErrData[i]
-                              : 0.0;
-                          final yErr = yErrData != null && i < yErrData.length
-                              ? yErrData[i]
-                              : 0.0;
-                          final xErrValue = xErr.isFinite && xErr > 0
-                              ? xErr
-                              : 0.0;
-                          final yErrValue = yErr.isFinite && yErr > 0
-                              ? yErr
-                              : 0.0;
-                          xErrClean.add(xErrValue);
-                          yErrClean.add(yErrValue);
-                          if (xErrValue > 0) hasXErr = true;
-                          if (yErrValue > 0) hasYErr = true;
+                      final resolvedY = <_ResolvedYColumn>[];
+                      final envelopeXs = <double>[];
+                      for (final series in mappings.ySeries) {
+                        final yCol = series.yColumn;
+                        final xErrCol = series.xErrorColIndex != null
+                            ? tableData.columns[series.xErrorColIndex!]
+                            : null;
+                        final yErrCol = series.yErrorColIndex != null
+                            ? tableData.columns[series.yErrorColIndex!]
+                            : null;
+                        final values = aligned(yCol);
+                        final xErrorsRaw = aligned(xErrCol);
+                        final yErrorsRaw = aligned(yErrCol);
+
+                        final xClean = <double>[];
+                        final yClean = <double>[];
+                        final xErrClean = <double>[];
+                        final yErrClean = <double>[];
+                        var hasXErr = false;
+                        var hasYErr = false;
+                        final len = math.min(
+                          xCol.data.length,
+                          yCol.data.length,
+                        );
+                        for (var i = 0; i < len; i++) {
+                          if (!xCol.data[i].isNaN && !yCol.data[i].isNaN) {
+                            xClean.add(xCol.data[i]);
+                            yClean.add(yCol.data[i]);
+                            final xErr = i < xErrorsRaw.length
+                                ? xErrorsRaw[i]
+                                : 0.0;
+                            final yErr = i < yErrorsRaw.length
+                                ? yErrorsRaw[i]
+                                : 0.0;
+                            final xErrValue = xErr.isFinite && xErr > 0
+                                ? xErr
+                                : 0.0;
+                            final yErrValue = yErr.isFinite && yErr > 0
+                                ? yErr
+                                : 0.0;
+                            xErrClean.add(xErrValue);
+                            yErrClean.add(yErrValue);
+                            if (xErrValue > 0) hasXErr = true;
+                            if (yErrValue > 0) hasYErr = true;
+                          }
                         }
+                        envelopeXs.addAll(xClean);
+                        resolvedY.add(
+                          _ResolvedYColumn(
+                            yColIndex: series.yColIndex,
+                            name: yCol.name,
+                            values: values,
+                            xErrorsRaw: xErrorsRaw,
+                            yErrorsRaw: yErrorsRaw,
+                            xs: xClean,
+                            ys: yClean,
+                            xErrors: hasXErr ? xErrClean : const <double>[],
+                            yErrors: hasYErr ? yErrClean : const <double>[],
+                            colorHex: series.seriesColorHex,
+                          ),
+                        );
                       }
 
                       resolvedTables[tableData.id] = _ResolvedTable(
                         name: tableData.name,
-                        xs: xClean,
-                        ys: yClean,
-                        xErrors: hasXErr ? xErrClean : const <double>[],
-                        yErrors: hasYErr ? yErrClean : const <double>[],
+                        props: props,
+                        xs: envelopeXs,
                         labels: labels,
                         xRaw: xRaw,
-                        yColumns: [
-                          for (final column in yColumns)
-                            (name: column.name, values: aligned(column)),
-                        ],
-                        xErrorsRaw: aligned(xErrCol),
-                        yErrorsRaw: aligned(yErrCol),
+                        yColumns: resolvedY,
                         rowCount: rowCount,
                         hasTextColumn: textCol != null,
                       );
@@ -597,32 +657,7 @@ class PlotCanvas extends StatelessWidget {
                       if (ref.kind == GraphSeriesKind.table) {
                         final table = resolvedTables[ref.id];
                         if (table == null) continue;
-                        TableProperties props;
-                        try {
-                          props = getTableProperties(nodeId: ref.id);
-                        } catch (_) {
-                          props = TableProperties(
-                            legendDisplayName: table.name,
-                            lineStyle: 'Full',
-                            lineThickness: 2.5,
-                            lineVisible: true,
-                            markerType: 'Circle',
-                            markerVisible: false,
-                            lineColor: '#1F77B4',
-                            markerColor: '#000000',
-                            markerSize: 4.0,
-                            legendLatex: false,
-                            showErrorBars: true,
-                            errorBarColor: null,
-                            seriesType: 'Auto',
-                            barBorderColor: null,
-                            barFillOpacity: 0.8,
-                            fillArea: false,
-                            fillOpacity: 0.25,
-                            fillColor: null,
-                            sliceColors: const <String>[],
-                          );
-                        }
+                        final props = table.props;
 
                         if (effectiveSeriesType(props, graphProps) == 'Bar') {
                           if (!barBasisSet) {
@@ -634,22 +669,22 @@ class PlotCanvas extends StatelessWidget {
                                 : const <String>[];
                             barNumericCenters = table.xRaw;
                           }
-                          final errors =
-                              barOrientation == BarOrientation.vertical
-                              ? table.yErrorsRaw
-                              : table.xErrorsRaw;
                           final singleY = table.yColumns.length == 1;
+                          var baseName = props.legendDisplayName.trim();
+                          if (baseName.isEmpty || baseName == 'Series') {
+                            baseName = table.name;
+                          }
+                          if (ProjectState.instance.getLatexMode(
+                            ref.id,
+                            'legendDisplayName',
+                          )) {
+                            baseName = substituteSymbols(baseName);
+                          }
                           for (final yColumn in table.yColumns) {
-                            var baseName = props.legendDisplayName.trim();
-                            if (baseName.isEmpty || baseName == 'Series') {
-                              baseName = table.name;
-                            }
-                            if (ProjectState.instance.getLatexMode(
-                              ref.id,
-                              'legendDisplayName',
-                            )) {
-                              baseName = substituteSymbols(baseName);
-                            }
+                            final errors =
+                                barOrientation == BarOrientation.vertical
+                                ? yColumn.yErrorsRaw
+                                : yColumn.xErrorsRaw;
                             barSeries.add(
                               _BarSeries(
                                 tableId: ref.id,
@@ -658,7 +693,7 @@ class PlotCanvas extends StatelessWidget {
                                     : '$baseName · ${yColumn.name}',
                                 values: yColumn.values,
                                 errors: errors,
-                                colorHex: props.lineColor,
+                                colorHex: yColumn.colorHex,
                                 borderColorHex: props.barBorderColor,
                                 borderWidth: barBorderWidth,
                                 fillOpacity: props.barFillOpacity,
@@ -674,14 +709,34 @@ class PlotCanvas extends StatelessWidget {
                           continue;
                         }
 
-                        seriesX.add(table.xs);
-                        seriesY.add(table.ys);
-                        xErrorSeries.add(table.xErrors);
-                        yErrorSeries.add(table.yErrors);
-                        tableNames.add(table.name);
-                        tableIds.add(ref.id);
-                        tableProps.add(props);
-                        paintOrder.add(_PlotSeriesRef.line(seriesX.length - 1));
+                        final singleY = table.yColumns.length == 1;
+                        final rawBase = props.legendDisplayName.trim();
+                        final baseName = rawBase.isEmpty || rawBase == 'Series'
+                            ? table.name
+                            : rawBase;
+                        for (final yColumn in table.yColumns) {
+                          final seriesProps = singleY
+                              ? props
+                              : props.copyWith(
+                                  lineColor: yColumn.colorHex,
+                                  legendDisplayName:
+                                      '$baseName · ${yColumn.name}',
+                                );
+                          seriesX.add(yColumn.xs);
+                          seriesY.add(yColumn.ys);
+                          xErrorSeries.add(yColumn.xErrors);
+                          yErrorSeries.add(yColumn.yErrors);
+                          tableNames.add(
+                            singleY
+                                ? table.name
+                                : '$baseName · ${yColumn.name}',
+                          );
+                          tableIds.add(ref.id);
+                          tableProps.add(seriesProps);
+                          paintOrder.add(
+                            _PlotSeriesRef.line(seriesX.length - 1),
+                          );
+                        }
                       } else {
                         final fn = plotNode == null
                             ? null
@@ -731,6 +786,8 @@ class PlotCanvas extends StatelessWidget {
                             fillOpacity: fprops.fillOpacity,
                             fillColor: fprops.fillColor,
                             sliceColors: const <String>[],
+                            errorBindings: const <ErrorColumnBinding>[],
+                            ySeriesColors: const <SeriesColorOverride>[],
                           ),
                         );
                         tableNames.add(fn?.name ?? 'Series');

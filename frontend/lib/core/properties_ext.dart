@@ -200,6 +200,8 @@ extension TablePropertiesExt on TableProperties {
     double? fillOpacity,
     String? Function()? fillColor,
     List<String>? sliceColors,
+    List<ErrorColumnBinding>? errorBindings,
+    List<SeriesColorOverride>? ySeriesColors,
   }) {
     return TableProperties(
       legendDisplayName: legendDisplayName ?? this.legendDisplayName,
@@ -225,6 +227,8 @@ extension TablePropertiesExt on TableProperties {
       fillOpacity: fillOpacity ?? this.fillOpacity,
       fillColor: fillColor != null ? fillColor() : this.fillColor,
       sliceColors: sliceColors ?? this.sliceColors,
+      errorBindings: errorBindings ?? this.errorBindings,
+      ySeriesColors: ySeriesColors ?? this.ySeriesColors,
     );
   }
 }

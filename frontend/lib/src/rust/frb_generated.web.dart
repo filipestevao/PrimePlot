@@ -68,6 +68,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
+  BigInt dco_decode_box_autoadd_usize(dynamic raw);
+
+  @protected
   ColumnStatistics dco_decode_column_statistics(dynamic raw);
 
   @protected
@@ -81,6 +84,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DTODataTable dco_decode_dto_data_table(dynamic raw);
+
+  @protected
+  ErrorColumnBinding dco_decode_error_column_binding(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
@@ -113,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DTODataTable> dco_decode_list_dto_data_table(dynamic raw);
 
   @protected
+  List<ErrorColumnBinding> dco_decode_list_error_column_binding(dynamic raw);
+
+  @protected
   List<PaletteInfo> dco_decode_list_palette_info(dynamic raw);
 
   @protected
@@ -131,6 +140,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ProjectNode> dco_decode_list_project_node(dynamic raw);
 
   @protected
+  List<SeriesColorOverride> dco_decode_list_series_color_override(dynamic raw);
+
+  @protected
   List<SeriesStatistics> dco_decode_list_series_statistics(dynamic raw);
 
   @protected
@@ -146,6 +158,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
+  BigInt? dco_decode_opt_box_autoadd_usize(dynamic raw);
+
+  @protected
   PaletteInfo dco_decode_palette_info(dynamic raw);
 
   @protected
@@ -153,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectNode dco_decode_project_node(dynamic raw);
+
+  @protected
+  SeriesColorOverride dco_decode_series_color_override(dynamic raw);
 
   @protected
   SeriesStatistics dco_decode_series_statistics(dynamic raw);
@@ -224,6 +242,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_box_autoadd_usize(SseDeserializer deserializer);
+
+  @protected
   ColumnStatistics sse_decode_column_statistics(SseDeserializer deserializer);
 
   @protected
@@ -237,6 +258,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DTODataTable sse_decode_dto_data_table(SseDeserializer deserializer);
+
+  @protected
+  ErrorColumnBinding sse_decode_error_column_binding(
+    SseDeserializer deserializer,
+  );
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -277,6 +303,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ErrorColumnBinding> sse_decode_list_error_column_binding(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PaletteInfo> sse_decode_list_palette_info(SseDeserializer deserializer);
 
   @protected
@@ -293,6 +324,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ProjectNode> sse_decode_list_project_node(SseDeserializer deserializer);
+
+  @protected
+  List<SeriesColorOverride> sse_decode_list_series_color_override(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<SeriesStatistics> sse_decode_list_series_statistics(
@@ -312,6 +348,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
+  BigInt? sse_decode_opt_box_autoadd_usize(SseDeserializer deserializer);
+
+  @protected
   PaletteInfo sse_decode_palette_info(SseDeserializer deserializer);
 
   @protected
@@ -319,6 +358,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectNode sse_decode_project_node(SseDeserializer deserializer);
+
+  @protected
+  SeriesColorOverride sse_decode_series_color_override(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SeriesStatistics sse_decode_series_statistics(SseDeserializer deserializer);
@@ -399,6 +443,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_usize(BigInt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_column_statistics(
     ColumnStatistics self,
     SseSerializer serializer,
@@ -415,6 +462,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_dto_data_table(DTODataTable self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_error_column_binding(
+    ErrorColumnBinding self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
@@ -465,6 +518,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_error_column_binding(
+    List<ErrorColumnBinding> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_palette_info(
     List<PaletteInfo> self,
     SseSerializer serializer,
@@ -498,6 +557,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_series_color_override(
+    List<SeriesColorOverride> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_series_statistics(
     List<SeriesStatistics> self,
     SseSerializer serializer,
@@ -516,6 +581,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_usize(BigInt? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_palette_info(PaletteInfo self, SseSerializer serializer);
 
   @protected
@@ -523,6 +591,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_project_node(ProjectNode self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_series_color_override(
+    SeriesColorOverride self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_series_statistics(

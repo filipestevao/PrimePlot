@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `clear_all_property_stores`, `default_bar_border_width`, `default_bar_fill_opacity`, `default_bar_mode`, `default_bar_orientation`, `default_bar_width`, `default_chart_type`, `default_fill_opacity`, `default_function_color`, `default_function_xmax`, `default_function_xmin`, `default_legend_font_size`, `default_legend_name`, `default_legend_opacity`, `default_legend_show_border`, `default_line_style`, `default_line_thickness`, `default_marker_size`, `default_num_samples`, `default_number_notation`, `default_pie_donut_ratio`, `default_pie_label_mode`, `default_pie_palette`, `default_pie_show_outline`, `default_pie_start_angle`, `default_scientific_threshold`, `default_series_type`, `default_show_error_bars`, `default_tick_font_size`, `default_title_font_size`, `default_title_padding`, `get_folder_store`, `get_function_store`, `get_graph_store`, `get_shape_store`, `get_table_store`, `migrate_legacy_color_defaults`, `restore_folder_props`, `restore_function_props`, `restore_graph_props`, `restore_shape_props`, `restore_single_folder`, `restore_single_function`, `restore_single_graph`, `restore_single_shape`, `restore_single_table`, `restore_table_props`, `snapshot_folder_props`, `snapshot_function_props`, `snapshot_graph_props`, `snapshot_shape_props`, `snapshot_table_props`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 FolderProperties getFolderProperties({required String nodeId}) =>
     RustLib.instance.api.crateApiPropertiesGetFolderProperties(nodeId: nodeId);
@@ -65,6 +65,35 @@ void setShapeProperties({
   nodeId: nodeId,
   props: props,
 );
+
+/// Explicit mapping for one `XError` / `YError` column.
+///
+/// `mode` is one of `"Auto"`, `"All"`, `"None"`, or `"Column"`. When
+/// `"Column"`, `target_col` holds the zero-based index of the target `Y`
+/// column. Stale entries are pruned by structural column mutations.
+class ErrorColumnBinding {
+  final BigInt errorCol;
+  final String mode;
+  final BigInt? targetCol;
+
+  const ErrorColumnBinding({
+    required this.errorCol,
+    required this.mode,
+    this.targetCol,
+  });
+
+  @override
+  int get hashCode => errorCol.hashCode ^ mode.hashCode ^ targetCol.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ErrorColumnBinding &&
+          runtimeType == other.runtimeType &&
+          errorCol == other.errorCol &&
+          mode == other.mode &&
+          targetCol == other.targetCol;
+}
 
 class FolderProperties {
   final String information;
@@ -451,6 +480,25 @@ class GraphProperties {
           piePalette == other.piePalette;
 }
 
+/// Per-series color override for a secondary `Y` column in a multi-Y table.
+class SeriesColorOverride {
+  final BigInt colIndex;
+  final String color;
+
+  const SeriesColorOverride({required this.colIndex, required this.color});
+
+  @override
+  int get hashCode => colIndex.hashCode ^ color.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SeriesColorOverride &&
+          runtimeType == other.runtimeType &&
+          colIndex == other.colIndex &&
+          color == other.color;
+}
+
 class ShapeProperties {
   final String shapeType;
 
@@ -514,6 +562,13 @@ class TableProperties {
   /// Per-slice color overrides for Pie charts (empty = use `pie_palette`).
   final List<String> sliceColors;
 
+  /// Explicit error-column → target Y-column mappings. Missing entries
+  /// default to smart `"Auto"` pairing.
+  final List<ErrorColumnBinding> errorBindings;
+
+  /// Per-series color overrides for secondary `Y` columns.
+  final List<SeriesColorOverride> ySeriesColors;
+
   const TableProperties({
     required this.legendDisplayName,
     required this.lineStyle,
@@ -534,6 +589,8 @@ class TableProperties {
     required this.fillOpacity,
     this.fillColor,
     required this.sliceColors,
+    required this.errorBindings,
+    required this.ySeriesColors,
   });
 
   static Future<TableProperties> default_() =>
@@ -559,7 +616,9 @@ class TableProperties {
       fillArea.hashCode ^
       fillOpacity.hashCode ^
       fillColor.hashCode ^
-      sliceColors.hashCode;
+      sliceColors.hashCode ^
+      errorBindings.hashCode ^
+      ySeriesColors.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -584,5 +643,7 @@ class TableProperties {
           fillArea == other.fillArea &&
           fillOpacity == other.fillOpacity &&
           fillColor == other.fillColor &&
-          sliceColors == other.sliceColors;
+          sliceColors == other.sliceColors &&
+          errorBindings == other.errorBindings &&
+          ySeriesColors == other.ySeriesColors;
 }

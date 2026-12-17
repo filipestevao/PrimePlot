@@ -52,8 +52,7 @@ fn save_store(store: &PaletteStore) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("cannot create config dir: {e}"))?;
     }
-    let json =
-        serde_json::to_string_pretty(store).map_err(|e| format!("serialize failed: {e}"))?;
+    let json = serde_json::to_string_pretty(store).map_err(|e| format!("serialize failed: {e}"))?;
     fs::write(&path, json).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
@@ -125,8 +124,7 @@ pub fn list_recent_colors() -> Vec<String> {
 /// Records a color pick: normalizes, dedupes case-insensitively, newest first.
 #[flutter_rust_bridge::frb(sync)]
 pub fn push_recent_color(color: String) -> Result<(), String> {
-    let hex =
-        normalize_hex(&color).ok_or_else(|| format!("'{color}' is not a valid hex color"))?;
+    let hex = normalize_hex(&color).ok_or_else(|| format!("'{color}' is not a valid hex color"))?;
     let mut store = load_store();
     store.recents.retain(|c| !c.eq_ignore_ascii_case(&hex));
     store.recents.insert(0, hex);
@@ -157,7 +155,9 @@ pub fn delete_user_palette(name: String) -> Result<(), String> {
         return Err(format!("'{name}' is a built-in palette"));
     }
     let before = store.customs.len();
-    store.customs.retain(|p| p.name.to_ascii_lowercase() != lower);
+    store
+        .customs
+        .retain(|p| p.name.to_ascii_lowercase() != lower);
     if store.customs.len() == before {
         return Err(format!("palette '{name}' not found"));
     }
@@ -248,20 +248,16 @@ mod tests {
         assert!(get_palettes_path().exists());
 
         // Case-insensitive duplicate and built-in collisions are rejected.
-        assert!(
-            create_user_palette(
-                "mine".to_string(),
-                vec!["#111111".to_string(), "#222222".to_string()]
-            )
-            .is_err()
-        );
-        assert!(
-            create_user_palette(
-                "tab10".to_string(),
-                vec!["#111111".to_string(), "#222222".to_string()]
-            )
-            .is_err()
-        );
+        assert!(create_user_palette(
+            "mine".to_string(),
+            vec!["#111111".to_string(), "#222222".to_string()]
+        )
+        .is_err());
+        assert!(create_user_palette(
+            "tab10".to_string(),
+            vec!["#111111".to_string(), "#222222".to_string()]
+        )
+        .is_err());
 
         delete_user_palette("mine".to_string()).unwrap();
         assert!(load_custom_palettes().is_empty());
@@ -272,26 +268,23 @@ mod tests {
     #[test]
     fn validation_rejects_bad_payloads() {
         let _cfg = ConfigGuard::new("validation");
-        assert!(
-            create_user_palette(String::new(), vec!["#111111".to_string(), "#222222".to_string()])
-                .is_err()
-        );
+        assert!(create_user_palette(
+            String::new(),
+            vec!["#111111".to_string(), "#222222".to_string()]
+        )
+        .is_err());
         let too_long = "x".repeat(41);
         assert!(
             create_user_palette(too_long, vec!["#111111".to_string(), "#222222".to_string()])
                 .is_err()
         );
         assert!(create_user_palette("X".to_string(), vec!["#111111".to_string()]).is_err());
-        assert!(
-            create_user_palette("X".to_string(), vec!["#111111".to_string(); 13]).is_err()
-        );
-        assert!(
-            create_user_palette(
-                "X".to_string(),
-                vec!["#111111".to_string(), "red".to_string()]
-            )
-            .is_err()
-        );
+        assert!(create_user_palette("X".to_string(), vec!["#111111".to_string(); 13]).is_err());
+        assert!(create_user_palette(
+            "X".to_string(),
+            vec!["#111111".to_string(), "red".to_string()]
+        )
+        .is_err());
     }
 
     #[test]
@@ -333,7 +326,9 @@ mod tests {
         );
         // Duplicate name on import and unknown exports are errors.
         assert!(import_user_palette(file.to_string_lossy().to_string()).is_err());
-        assert!(export_user_palette("Nope".to_string(), file.to_string_lossy().to_string()).is_err());
+        assert!(
+            export_user_palette("Nope".to_string(), file.to_string_lossy().to_string()).is_err()
+        );
 
         let bad = std::env::temp_dir().join(format!("primeplot_bad_{}.json", std::process::id()));
         fs::write(&bad, "{oops").unwrap();

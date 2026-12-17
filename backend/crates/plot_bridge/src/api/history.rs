@@ -14,8 +14,7 @@ use data_engine::table::DataTable as EngineDataTable;
 use data_engine::ProjectNode as EngineProjectNode;
 
 use crate::api::properties::{
-    FolderProperties, FunctionProperties, GraphProperties, ShapeProperties,
-    TableProperties,
+    FolderProperties, FunctionProperties, GraphProperties, ShapeProperties, TableProperties,
 };
 use crate::api::sync::lock_or_recover;
 

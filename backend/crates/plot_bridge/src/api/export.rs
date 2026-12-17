@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 
-use data_engine::table::{ColumnRole as EngineColumnRole, DataTable as EngineDataTable};
+use data_engine::table::{
+    ColumnRole as EngineColumnRole, DataColumn, DataTable as EngineDataTable,
+};
 
 fn check_delimiter(delimiter: &str) -> Result<char, String> {
     match delimiter {
@@ -128,23 +130,6 @@ fn table_to_delimited(
     out
 }
 
-fn pick_xy(table: &EngineDataTable) -> Option<(&[f64], &[f64])> {
-    if table.columns.is_empty() {
-        return None;
-    }
-    let xcol = table
-        .columns
-        .iter()
-        .find(|c| matches!(c.role, EngineColumnRole::X))
-        .or(table.columns.first())?;
-    let ycol = table
-        .columns
-        .iter()
-        .find(|c| matches!(c.role, EngineColumnRole::Y))
-        .or(table.columns.get(1).or(table.columns.first()))?;
-    Some((&xcol.data, &ycol.data))
-}
-
 fn format_cell(v: f64, decimal: char) -> String {
     if v.is_nan() {
         String::new()
@@ -226,30 +211,48 @@ pub fn export_graph_data_csv(
             .columns
             .iter()
             .find(|c| matches!(c.role, EngineColumnRole::Text));
-        let ycol = table
+        let explicit_y: Vec<&DataColumn> = table
             .columns
             .iter()
-            .find(|c| matches!(c.role, EngineColumnRole::Y))
-            .or_else(|| {
-                table
-                    .columns
-                    .iter()
-                    .find(|c| !matches!(c.role, EngineColumnRole::Text))
-            });
-        if let (Some(tc), Some(y)) = (text_col, ycol) {
-            series.push((
-                format!("Category_{}", table.name),
-                format!("Y_{}", table.name),
-                GraphXData::Text(tc.text_data.clone()),
-                y.data.clone(),
-            ));
-        } else if let Some((xs, ys)) = pick_xy(table) {
-            series.push((
-                format!("X_{}", table.name),
-                format!("Y_{}", table.name),
-                GraphXData::Numeric(xs.to_vec()),
-                ys.to_vec(),
-            ));
+            .filter(|c| matches!(c.role, EngineColumnRole::Y))
+            .collect();
+        let ycols: Vec<&DataColumn> = if explicit_y.is_empty() {
+            table
+                .columns
+                .iter()
+                .find(|c| !matches!(c.role, EngineColumnRole::Text))
+                .into_iter()
+                .collect()
+        } else {
+            explicit_y
+        };
+        let x_col = table
+            .columns
+            .iter()
+            .find(|c| matches!(c.role, EngineColumnRole::X))
+            .or_else(|| table.columns.first());
+        let multi_y = ycols.len() > 1;
+        for y in ycols {
+            let y_header = if multi_y {
+                format!("Y_{}_{}", table.name, y.name)
+            } else {
+                format!("Y_{}", table.name)
+            };
+            if let Some(tc) = text_col {
+                series.push((
+                    format!("Category_{}", table.name),
+                    y_header,
+                    GraphXData::Text(tc.text_data.clone()),
+                    y.data.clone(),
+                ));
+            } else if let Some(x) = x_col {
+                series.push((
+                    format!("X_{}", table.name),
+                    y_header,
+                    GraphXData::Numeric(x.data.clone()),
+                    y.data.clone(),
+                ));
+            }
         }
     }
     if series.is_empty() {
@@ -507,6 +510,54 @@ mod tests {
         assert_eq!(lines.next().unwrap(), "Category_Category,Y_Category");
         assert_eq!(lines.next().unwrap(), "\"Apples, red\",12");
         assert_eq!(lines.next().unwrap(), "Bánánas,19");
+        std::fs::remove_file(&p).ok();
+
+        crate::api::project::restore_tree_engine(saved_tree);
+        crate::api::project::restore_tables_engine(saved_tables);
+    }
+
+    #[test]
+    fn graph_export_emits_every_y_column() {
+        let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
+        let saved_tables = crate::api::project::snapshot_tables_engine();
+        let saved_tree = crate::api::project::snapshot_tree_engine();
+        use data_engine::NodeType as EngineNodeType;
+        use data_engine::ProjectNode as EngineProjectNode;
+        let mut root = EngineProjectNode::new("root_1", "W", EngineNodeType::Folder);
+        let mut graph = EngineProjectNode::new("g_multi_ex", "G", EngineNodeType::Plot);
+        graph.add_child(EngineProjectNode::new(
+            "ex_multi",
+            "Multi",
+            EngineNodeType::Dataset,
+        ));
+        root.add_child(graph);
+        crate::api::project::restore_tree_engine(root);
+
+        let mut t = EngineDataTable::new("ex_multi", "Multi");
+        for (name, role, data) in [
+            ("X", EngineColumnRole::X, vec![0.0, 1.0]),
+            ("Y1", EngineColumnRole::Y, vec![10.0, 20.0]),
+            ("Y2", EngineColumnRole::Y, vec![30.0, 40.0]),
+        ] {
+            t.add_column(DataColumn {
+                name: name.to_string(),
+                role,
+                data,
+                text_data: Vec::new(),
+            });
+        }
+        crate::api::project::restore_tables_engine(HashMap::from([("ex_multi".to_string(), t)]));
+
+        let p = tmp("multi_graph");
+        export_graph_data_csv("g_multi_ex".to_string(), p.clone(), ",".to_string(), true).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let mut lines = text.lines();
+        assert_eq!(
+            lines.next().unwrap(),
+            "X_Multi,Y_Multi_Y1,X_Multi,Y_Multi_Y2"
+        );
+        assert_eq!(lines.next().unwrap(), "0,10,0,30");
+        assert_eq!(lines.next().unwrap(), "1,20,1,40");
         std::fs::remove_file(&p).ok();
 
         crate::api::project::restore_tree_engine(saved_tree);

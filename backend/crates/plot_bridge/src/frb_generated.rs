@@ -2973,6 +2973,20 @@ impl SseDecode for crate::api::data::DTODataTable {
     }
 }
 
+impl SseDecode for crate::api::properties::ErrorColumnBinding {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_errorCol = <usize>::sse_decode(deserializer);
+        let mut var_mode = <String>::sse_decode(deserializer);
+        let mut var_targetCol = <Option<usize>>::sse_decode(deserializer);
+        return crate::api::properties::ErrorColumnBinding {
+            error_col: var_errorCol,
+            mode: var_mode,
+            target_col: var_targetCol,
+        };
+    }
+}
+
 impl SseDecode for f64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3195,6 +3209,20 @@ impl SseDecode for Vec<crate::api::data::DTODataTable> {
     }
 }
 
+impl SseDecode for Vec<crate::api::properties::ErrorColumnBinding> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::properties::ErrorColumnBinding>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::palettes::PaletteInfo> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3269,6 +3297,20 @@ impl SseDecode for Vec<crate::api::project::ProjectNode> {
     }
 }
 
+impl SseDecode for Vec<crate::api::properties::SeriesColorOverride> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::properties::SeriesColorOverride>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::transforms::SeriesStatistics> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3331,6 +3373,17 @@ impl SseDecode for Option<u32> {
     }
 }
 
+impl SseDecode for Option<usize> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<usize>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for crate::api::palettes::PaletteInfo {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3366,6 +3419,18 @@ impl SseDecode for crate::api::project::ProjectNode {
             name: var_name,
             node_type: var_nodeType,
             children: var_children,
+        };
+    }
+}
+
+impl SseDecode for crate::api::properties::SeriesColorOverride {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_colIndex = <usize>::sse_decode(deserializer);
+        let mut var_color = <String>::sse_decode(deserializer);
+        return crate::api::properties::SeriesColorOverride {
+            col_index: var_colIndex,
+            color: var_color,
         };
     }
 }
@@ -3424,6 +3489,10 @@ impl SseDecode for crate::api::properties::TableProperties {
         let mut var_fillOpacity = <f64>::sse_decode(deserializer);
         let mut var_fillColor = <Option<String>>::sse_decode(deserializer);
         let mut var_sliceColors = <Vec<String>>::sse_decode(deserializer);
+        let mut var_errorBindings =
+            <Vec<crate::api::properties::ErrorColumnBinding>>::sse_decode(deserializer);
+        let mut var_ySeriesColors =
+            <Vec<crate::api::properties::SeriesColorOverride>>::sse_decode(deserializer);
         return crate::api::properties::TableProperties {
             legend_display_name: var_legendDisplayName,
             line_style: var_lineStyle,
@@ -3444,6 +3513,8 @@ impl SseDecode for crate::api::properties::TableProperties {
             fill_opacity: var_fillOpacity,
             fill_color: var_fillColor,
             slice_colors: var_sliceColors,
+            error_bindings: var_errorBindings,
+            y_series_colors: var_ySeriesColors,
         };
     }
 }
@@ -3786,6 +3857,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::data::DTODataTable>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::properties::ErrorColumnBinding {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.error_col.into_into_dart().into_dart(),
+            self.mode.into_into_dart().into_dart(),
+            self.target_col.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::properties::ErrorColumnBinding
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::properties::ErrorColumnBinding>
+    for crate::api::properties::ErrorColumnBinding
+{
+    fn into_into_dart(self) -> crate::api::properties::ErrorColumnBinding {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::properties::FolderProperties {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [self.information.into_into_dart().into_dart()].into_dart()
@@ -4005,6 +4098,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::project::ProjectNode>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::properties::SeriesColorOverride {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.col_index.into_into_dart().into_dart(),
+            self.color.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::properties::SeriesColorOverride
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::properties::SeriesColorOverride>
+    for crate::api::properties::SeriesColorOverride
+{
+    fn into_into_dart(self) -> crate::api::properties::SeriesColorOverride {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::transforms::SeriesStatistics {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4070,6 +4184,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::properties::TableProperties {
             self.fill_opacity.into_into_dart().into_dart(),
             self.fill_color.into_into_dart().into_dart(),
             self.slice_colors.into_into_dart().into_dart(),
+            self.error_bindings.into_into_dart().into_dart(),
+            self.y_series_colors.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4174,6 +4290,15 @@ impl SseEncode for crate::api::data::DTODataTable {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.name, serializer);
         <Vec<crate::api::data::DTODataColumn>>::sse_encode(self.columns, serializer);
+    }
+}
+
+impl SseEncode for crate::api::properties::ErrorColumnBinding {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <usize>::sse_encode(self.error_col, serializer);
+        <String>::sse_encode(self.mode, serializer);
+        <Option<usize>>::sse_encode(self.target_col, serializer);
     }
 }
 
@@ -4319,6 +4444,16 @@ impl SseEncode for Vec<crate::api::data::DTODataTable> {
     }
 }
 
+impl SseEncode for Vec<crate::api::properties::ErrorColumnBinding> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::properties::ErrorColumnBinding>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::palettes::PaletteInfo> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4375,6 +4510,16 @@ impl SseEncode for Vec<crate::api::project::ProjectNode> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::project::ProjectNode>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::properties::SeriesColorOverride> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::properties::SeriesColorOverride>::sse_encode(item, serializer);
         }
     }
 }
@@ -4438,6 +4583,16 @@ impl SseEncode for Option<u32> {
     }
 }
 
+impl SseEncode for Option<usize> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <usize>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::api::palettes::PaletteInfo {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -4462,6 +4617,14 @@ impl SseEncode for crate::api::project::ProjectNode {
         <String>::sse_encode(self.name, serializer);
         <crate::api::project::NodeType>::sse_encode(self.node_type, serializer);
         <Vec<crate::api::project::ProjectNode>>::sse_encode(self.children, serializer);
+    }
+}
+
+impl SseEncode for crate::api::properties::SeriesColorOverride {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <usize>::sse_encode(self.col_index, serializer);
+        <String>::sse_encode(self.color, serializer);
     }
 }
 
@@ -4507,6 +4670,14 @@ impl SseEncode for crate::api::properties::TableProperties {
         <f64>::sse_encode(self.fill_opacity, serializer);
         <Option<String>>::sse_encode(self.fill_color, serializer);
         <Vec<String>>::sse_encode(self.slice_colors, serializer);
+        <Vec<crate::api::properties::ErrorColumnBinding>>::sse_encode(
+            self.error_bindings,
+            serializer,
+        );
+        <Vec<crate::api::properties::SeriesColorOverride>>::sse_encode(
+            self.y_series_colors,
+            serializer,
+        );
     }
 }
 

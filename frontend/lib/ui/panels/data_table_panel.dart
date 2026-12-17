@@ -6,9 +6,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/theme.dart';
+import '../../core/properties_ext.dart';
 import '../../core/state.dart';
 import '../../core/number_format.dart';
 import '../../src/rust/api/data.dart';
+import '../../src/rust/api/properties.dart';
+import '../canvas/column_mapping.dart';
 import '../components/prime_select.dart';
 import 'table_selection.dart';
 
@@ -2140,7 +2143,22 @@ class _DataTablePanelState extends State<DataTablePanel> {
     return SizedBox(height: 1, child: ColoredBox(color: PrimeTheme.borderSide));
   }
 
+  TableProperties _tablePropertiesFor(DTODataTable table) {
+    try {
+      return getTableProperties(nodeId: table.id);
+    } catch (_) {
+      return fallbackTableProperties(table.name);
+    }
+  }
+
+  ResolvedTableMappings _tableMappingsFor(
+    DTODataTable table,
+    TableProperties props,
+  ) => resolveTableSeriesMappings(table, props, graphPalette: const <String>[]);
+
   Widget _buildHeaderRow(DTODataTable tableData, int colCount) {
+    final props = _tablePropertiesFor(tableData);
+    final mappings = _tableMappingsFor(tableData, props);
     return Container(
       height: _headerHeight,
       color: PrimeTheme.backgroundDark.withValues(alpha: 0.5),
@@ -2148,7 +2166,13 @@ class _DataTablePanelState extends State<DataTablePanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (int i = 0; i < colCount; i++)
-            _buildInteractiveHeaderCell(tableData, i, _colWidth(tableData, i)),
+            _buildInteractiveHeaderCell(
+              tableData,
+              i,
+              _colWidth(tableData, i),
+              mappings,
+              mappings.hasMultipleY,
+            ),
           _buildAddColumnButton(tableData),
         ],
       ),
@@ -2332,8 +2356,18 @@ class _DataTablePanelState extends State<DataTablePanel> {
     DTODataTable tableData,
     int columnIndex,
     double width,
+    ResolvedTableMappings mappings,
+    bool hasMultipleY,
   ) {
     final col = tableData.columns[columnIndex];
+    final errorMapping =
+        (col.role == DTOColumnRole.xError ||
+                col.role == DTOColumnRole.yError) &&
+            hasMultipleY
+        ? mappings.errorForColumn(columnIndex)
+        : null;
+    final roleBadgeText =
+        errorMapping?.headerBadge ?? '[${_roleBadge(col.role)}]';
     final isColSelected =
         _selection.kind == SelectionKind.columns &&
             _selection.isColumnSelected(columnIndex) ||
@@ -2465,7 +2499,9 @@ class _DataTablePanelState extends State<DataTablePanel> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '[${_roleBadge(col.role)}]',
+                            roleBadgeText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
@@ -2819,6 +2855,25 @@ class _DataTablePanelState extends State<DataTablePanel> {
     );
   }
 
+  void _setErrorBinding(
+    DTODataTable tableData,
+    int columnIndex,
+    String mode, {
+    int? targetCol,
+  }) {
+    final props = _tablePropertiesFor(tableData);
+    final next = props.copyWith(
+      errorBindings: upsertErrorColumnBinding(
+        props.errorBindings,
+        columnIndex,
+        mode,
+        targetCol: targetCol,
+      ),
+    );
+    ProjectState.instance.updateTableProperties(tableData.id, next);
+    if (mounted) setState(() {});
+  }
+
   Future<void> _showColumnMenu(
     Offset position,
     DTODataTable tableData,
@@ -2832,6 +2887,14 @@ class _DataTablePanelState extends State<DataTablePanel> {
     final clearLabel = targetCols.length > 1
         ? 'Clear ${targetCols.length} Columns'
         : 'Clear Column';
+    final column = tableData.columns[columnIndex];
+    final isErrorColumn =
+        column.role == DTOColumnRole.xError ||
+        column.role == DTOColumnRole.yError;
+    final yColumns = [
+      for (var i = 0; i < tableData.columns.length; i++)
+        if (tableData.columns[i].role == DTOColumnRole.y) i,
+    ];
     final choice = await showMenu<String>(
       context: context,
       position: RelativeRect.fromLTRB(
@@ -2844,6 +2907,22 @@ class _DataTablePanelState extends State<DataTablePanel> {
       elevation: 8,
       items: [
         _menuItem('rename', 'Rename'),
+        if (isErrorColumn) ...[
+          const PopupMenuDivider(height: 8),
+          _menuItem('map_header', 'Map Error To', enabled: false),
+          _menuItem('map_auto', 'Map Error To: Auto'),
+          _menuItem(
+            'map_all',
+            'Map Error To: All Y Columns',
+            enabled: yColumns.length > 1,
+          ),
+          for (final yIndex in yColumns)
+            _menuItem(
+              'map_col_$yIndex',
+              'Map Error To: ${tableData.columns[yIndex].name}',
+            ),
+          _menuItem('map_none', 'Map Error To: None'),
+        ],
         const PopupMenuDivider(height: 8),
         for (final role in DTOColumnRole.values)
           _menuItem(
@@ -2865,9 +2944,27 @@ class _DataTablePanelState extends State<DataTablePanel> {
       ],
     );
     if (choice == null || !mounted) return;
+    if (choice.startsWith('map_col_')) {
+      final target = int.tryParse(choice.substring('map_col_'.length));
+      if (target != null) {
+        _setErrorBinding(tableData, columnIndex, 'Column', targetCol: target);
+      }
+      return;
+    }
     final st = ProjectState.instance;
     String? err;
     switch (choice) {
+      case 'map_auto':
+        _setErrorBinding(tableData, columnIndex, 'Auto');
+        return;
+      case 'map_all':
+        _setErrorBinding(tableData, columnIndex, 'All');
+        return;
+      case 'map_none':
+        _setErrorBinding(tableData, columnIndex, 'None');
+        return;
+      case 'map_header':
+        return;
       case 'rename':
         _beginRename(tableData, columnIndex);
         return;

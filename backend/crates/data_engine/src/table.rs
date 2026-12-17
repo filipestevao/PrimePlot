@@ -808,8 +808,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(t.columns.len(), 4);
-        assert!(t
-            .insert_column(
+        assert!(
+            t.insert_column(
                 9,
                 DataColumn {
                     name: "Bad".to_string(),
@@ -818,7 +818,8 @@ mod tests {
                     text_data: Vec::new(),
                 },
             )
-            .is_err());
+            .is_err()
+        );
     }
 
     #[test]

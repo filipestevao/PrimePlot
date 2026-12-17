@@ -2935,6 +2935,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt dco_decode_box_autoadd_usize(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_usize(raw);
+  }
+
+  @protected
   ColumnStatistics dco_decode_column_statistics(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2994,6 +3000,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       columns: dco_decode_list_dto_data_column(arr[2]),
+    );
+  }
+
+  @protected
+  ErrorColumnBinding dco_decode_error_column_binding(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return ErrorColumnBinding(
+      errorCol: dco_decode_usize(arr[0]),
+      mode: dco_decode_String(arr[1]),
+      targetCol: dco_decode_opt_box_autoadd_usize(arr[2]),
     );
   }
 
@@ -3136,6 +3155,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ErrorColumnBinding> dco_decode_list_error_column_binding(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_error_column_binding).toList();
+  }
+
+  @protected
   List<PaletteInfo> dco_decode_list_palette_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_palette_info).toList();
@@ -3172,6 +3197,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SeriesColorOverride> dco_decode_list_series_color_override(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_series_color_override)
+        .toList();
+  }
+
+  @protected
   List<SeriesStatistics> dco_decode_list_series_statistics(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_series_statistics).toList();
@@ -3199,6 +3232,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  BigInt? dco_decode_opt_box_autoadd_usize(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_usize(raw);
   }
 
   @protected
@@ -3238,6 +3277,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SeriesColorOverride dco_decode_series_color_override(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return SeriesColorOverride(
+      colIndex: dco_decode_usize(arr[0]),
+      color: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
   SeriesStatistics dco_decode_series_statistics(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3267,8 +3318,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TableProperties dco_decode_table_properties(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 19)
-      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return TableProperties(
       legendDisplayName: dco_decode_String(arr[0]),
       lineStyle: dco_decode_String(arr[1]),
@@ -3289,6 +3340,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fillOpacity: dco_decode_f_64(arr[16]),
       fillColor: dco_decode_opt_String(arr[17]),
       sliceColors: dco_decode_list_String(arr[18]),
+      errorBindings: dco_decode_list_error_column_binding(arr[19]),
+      ySeriesColors: dco_decode_list_series_color_override(arr[20]),
     );
   }
 
@@ -3412,6 +3465,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt sse_decode_box_autoadd_usize(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_usize(deserializer));
+  }
+
+  @protected
   ColumnStatistics sse_decode_column_statistics(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_min = sse_decode_f_64(deserializer);
@@ -3474,6 +3533,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_columns = sse_decode_list_dto_data_column(deserializer);
     return DTODataTable(id: var_id, name: var_name, columns: var_columns);
+  }
+
+  @protected
+  ErrorColumnBinding sse_decode_error_column_binding(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_errorCol = sse_decode_usize(deserializer);
+    var var_mode = sse_decode_String(deserializer);
+    var var_targetCol = sse_decode_opt_box_autoadd_usize(deserializer);
+    return ErrorColumnBinding(
+      errorCol: var_errorCol,
+      mode: var_mode,
+      targetCol: var_targetCol,
+    );
   }
 
   @protected
@@ -3696,6 +3770,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ErrorColumnBinding> sse_decode_list_error_column_binding(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ErrorColumnBinding>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_error_column_binding(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<PaletteInfo> sse_decode_list_palette_info(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3748,6 +3836,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ProjectNode>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_project_node(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<SeriesColorOverride> sse_decode_list_series_color_override(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SeriesColorOverride>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_series_color_override(deserializer));
     }
     return ans_;
   }
@@ -3807,6 +3909,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BigInt? sse_decode_opt_box_autoadd_usize(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_usize(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   PaletteInfo sse_decode_palette_info(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_name = sse_decode_String(deserializer);
@@ -3840,6 +3953,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       nodeType: var_nodeType,
       children: var_children,
     );
+  }
+
+  @protected
+  SeriesColorOverride sse_decode_series_color_override(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_colIndex = sse_decode_usize(deserializer);
+    var var_color = sse_decode_String(deserializer);
+    return SeriesColorOverride(colIndex: var_colIndex, color: var_color);
   }
 
   @protected
@@ -3892,6 +4015,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fillOpacity = sse_decode_f_64(deserializer);
     var var_fillColor = sse_decode_opt_String(deserializer);
     var var_sliceColors = sse_decode_list_String(deserializer);
+    var var_errorBindings = sse_decode_list_error_column_binding(deserializer);
+    var var_ySeriesColors = sse_decode_list_series_color_override(deserializer);
     return TableProperties(
       legendDisplayName: var_legendDisplayName,
       lineStyle: var_lineStyle,
@@ -3912,6 +4037,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fillOpacity: var_fillOpacity,
       fillColor: var_fillColor,
       sliceColors: var_sliceColors,
+      errorBindings: var_errorBindings,
+      ySeriesColors: var_ySeriesColors,
     );
   }
 
@@ -4035,6 +4162,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_usize(BigInt self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(self, serializer);
+  }
+
+  @protected
   void sse_encode_column_statistics(
     ColumnStatistics self,
     SseSerializer serializer,
@@ -4084,6 +4217,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_list_dto_data_column(self.columns, serializer);
+  }
+
+  @protected
+  void sse_encode_error_column_binding(
+    ErrorColumnBinding self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(self.errorCol, serializer);
+    sse_encode_String(self.mode, serializer);
+    sse_encode_opt_box_autoadd_usize(self.targetCol, serializer);
   }
 
   @protected
@@ -4237,6 +4381,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_error_column_binding(
+    List<ErrorColumnBinding> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_error_column_binding(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_palette_info(
     List<PaletteInfo> self,
     SseSerializer serializer,
@@ -4300,6 +4456,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_series_color_override(
+    List<SeriesColorOverride> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_series_color_override(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_series_statistics(
     List<SeriesStatistics> self,
     SseSerializer serializer,
@@ -4348,6 +4516,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_usize(
+    BigInt? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_usize(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_palette_info(PaletteInfo self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.name, serializer);
@@ -4369,6 +4550,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_node_type(self.nodeType, serializer);
     sse_encode_list_project_node(self.children, serializer);
+  }
+
+  @protected
+  void sse_encode_series_color_override(
+    SeriesColorOverride self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(self.colIndex, serializer);
+    sse_encode_String(self.color, serializer);
   }
 
   @protected
@@ -4420,6 +4611,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.fillOpacity, serializer);
     sse_encode_opt_String(self.fillColor, serializer);
     sse_encode_list_String(self.sliceColors, serializer);
+    sse_encode_list_error_column_binding(self.errorBindings, serializer);
+    sse_encode_list_series_color_override(self.ySeriesColors, serializer);
   }
 
   @protected

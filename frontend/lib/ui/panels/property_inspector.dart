@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import '../../core/state.dart';
 import '../../core/properties_ext.dart';
+import '../canvas/column_mapping.dart';
 import '../canvas/plot_geometry.dart';
 import '../../src/rust/api/data.dart';
 import '../../src/rust/api/project.dart';
@@ -2610,380 +2611,422 @@ class _TableInspector extends StatelessWidget {
             }
             final effectiveType = effectiveSeriesType(props, graphProps);
 
-            return ListView(
-              padding: const EdgeInsets.all(10.0),
-              children: [
-                // Section 1: Identification
-                PropertySection(
-                  title: 'Identification',
-                  icon: Icons.label,
-                  commandNotifier: sectionCommands,
+            return ValueListenableBuilder<DTODataTable?>(
+              valueListenable: ProjectState.instance.activeTable,
+              builder: (context, activeTable, _) {
+                final table = activeTable != null && activeTable.id == nodeId
+                    ? activeTable
+                    : activeTable;
+                final mappings = table == null
+                    ? null
+                    : resolveTableSeriesMappings(
+                        table,
+                        props,
+                        graphPalette: defaultSeriesPalette,
+                      );
+                return ListView(
+                  padding: const EdgeInsets.all(10.0),
                   children: [
-                    PropertyRow(
-                      label: 'Display Name',
-                      child: _buildLatexField(
-                        'Display Name',
-                        'legendDisplayName',
-                        props.legendDisplayName,
-                        (val) => ProjectState.instance.updateTableProperties(
-                          nodeId,
-                          props.copyWith(legendDisplayName: val),
+                    // Section 1: Identification
+                    PropertySection(
+                      title: 'Identification',
+                      icon: Icons.label,
+                      commandNotifier: sectionCommands,
+                      children: [
+                        PropertyRow(
+                          label: 'Display Name',
+                          child: _buildLatexField(
+                            'Display Name',
+                            'legendDisplayName',
+                            props.legendDisplayName,
+                            (val) =>
+                                ProjectState.instance.updateTableProperties(
+                                  nodeId,
+                                  props.copyWith(legendDisplayName: val),
+                                ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
 
-                // Section 2: Series Type
-                PropertySection(
-                  title: 'Series Type',
-                  icon: Icons.swap_vert,
-                  commandNotifier: sectionCommands,
-                  children: [
-                    PropertyRow(
-                      label: 'Draw As',
-                      child: PrimeSelect<String>(
-                        value: _normalizedSeriesType(props),
-                        options: const {
-                          'Auto': 'Auto (inherit graph)',
-                          'Line': 'Line / Area',
-                          'Bar': 'Bar',
-                        },
-                        onChanged: (val) {
-                          ProjectState.instance.updateTableProperties(
-                            nodeId,
-                            props.copyWith(seriesType: val),
-                          );
-                        },
-                      ),
-                    ),
-                    PropertyRow(
-                      label: 'Effective',
-                      child: Text(
-                        effectiveType == 'Bar'
-                            ? 'Bar series'
-                            : 'Line / Area curve',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: PrimeTheme.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-
-                if (effectiveType == 'Bar')
-                  _buildBarStyleSection(context, props),
-
-                // Section 3: Line Style
-                if (effectiveType == 'Line')
-                  PropertySection(
-                    title: 'Line Style',
-                    icon: Icons.timeline,
-                    commandNotifier: sectionCommands,
-                    children: [
-                      PropertyRow(
-                        label: 'Line Visible',
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: PrimeSwitch(
-                            value: props.lineVisible,
+                    // Section 2: Series Type
+                    PropertySection(
+                      title: 'Series Type',
+                      icon: Icons.swap_vert,
+                      commandNotifier: sectionCommands,
+                      children: [
+                        PropertyRow(
+                          label: 'Draw As',
+                          child: PrimeSelect<String>(
+                            value: _normalizedSeriesType(props),
+                            options: const {
+                              'Auto': 'Auto (inherit graph)',
+                              'Line': 'Line / Area',
+                              'Bar': 'Bar',
+                            },
                             onChanged: (val) {
                               ProjectState.instance.updateTableProperties(
                                 nodeId,
-                                props.copyWith(lineVisible: val),
+                                props.copyWith(seriesType: val),
                               );
                             },
                           ),
                         ),
-                      ),
-                      PropertyRow(
-                        label: 'Line Pattern',
-                        child: PrimeSelect<String>(
-                          value: props.lineStyle,
-                          options: const {
-                            'Full': 'Solid (Full)',
-                            'Dashed': 'Dashed (── ──)',
-                            'Dotted': 'Dotted (••••)',
-                            'Dash-Dot': 'Dash-Dot (── • ──)',
-                          },
-                          onChanged: (val) {
-                            ProjectState.instance.updateTableProperties(
-                              nodeId,
-                              props.copyWith(lineStyle: val),
-                            );
-                          },
-                        ),
-                      ),
-                      PropertyRow(
-                        label: 'Line Color',
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: PrimeColorPicker(
-                            hexColor: props.lineColor,
-                            label: 'Line Color',
-                            onChanged: (c) {
-                              ProjectState.instance.updateTableProperties(
-                                nodeId,
-                                props.copyWith(lineColor: c),
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      PropertyRow(
-                        label: 'Thickness',
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                  trackHeight: 2,
-                                  thumbShape: const RoundSliderThumbShape(
-                                    enabledThumbRadius: 5,
-                                  ),
-                                  overlayShape: const RoundSliderOverlayShape(
-                                    overlayRadius: 10,
-                                  ),
-                                  activeTrackColor: PrimeTheme.primaryAccent,
-                                  inactiveTrackColor: PrimeTheme.borderSide,
-                                  thumbColor: Colors.white,
-                                ),
-                                child: Slider(
-                                  value: props.lineThickness.clamp(0.5, 10.0),
-                                  min: 0.5,
-                                  max: 10.0,
-                                  onChanged: (val) {
-                                    ProjectState.instance.updateTableProperties(
-                                      nodeId,
-                                      props.copyWith(lineThickness: val),
-                                    );
-                                  },
-                                ),
-                              ),
+                        PropertyRow(
+                          label: 'Effective',
+                          child: Text(
+                            effectiveType == 'Bar'
+                                ? 'Bar series'
+                                : 'Line / Area curve',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: PrimeTheme.textSecondary,
                             ),
-                            const SizedBox(width: 6),
-                            SizedBox(
-                              width: 58,
-                              child: PrimeNumberField(
-                                value: props.lineThickness,
-                                step: 0.5,
-                                min: 0.5,
-                                max: 20.0,
-                                precision: 1,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    if (effectiveType == 'Bar')
+                      _buildBarStyleSection(context, props, table, mappings),
+
+                    // Section 3: Line Style
+                    if (effectiveType == 'Line')
+                      PropertySection(
+                        title: 'Line Style',
+                        icon: Icons.timeline,
+                        commandNotifier: sectionCommands,
+                        children: [
+                          PropertyRow(
+                            label: 'Line Visible',
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: PrimeSwitch(
+                                value: props.lineVisible,
                                 onChanged: (val) {
-                                  if (val != null) {
-                                    ProjectState.instance.updateTableProperties(
-                                      nodeId,
-                                      props.copyWith(lineThickness: val),
-                                    );
-                                  }
+                                  ProjectState.instance.updateTableProperties(
+                                    nodeId,
+                                    props.copyWith(lineVisible: val),
+                                  );
                                 },
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-
-                // Section 4: Area Fill
-                if (effectiveType == 'Line')
-                  _AreaFillSection(
-                    sectionCommands: sectionCommands,
-                    fillArea: props.fillArea,
-                    fillOpacity: props.fillOpacity,
-                    lineColor: props.lineColor,
-                    fillColor: props.fillColor,
-                    onFillAreaChanged: (val) =>
-                        ProjectState.instance.updateTableProperties(
-                          nodeId,
-                          props.copyWith(fillArea: val),
-                        ),
-                    onFillOpacityChanged: (val) =>
-                        ProjectState.instance.updateTableProperties(
-                          nodeId,
-                          props.copyWith(fillOpacity: val),
-                        ),
-                    onFillColorChanged: (val) =>
-                        ProjectState.instance.updateTableProperties(
-                          nodeId,
-                          props.copyWith(fillColor: () => val),
-                        ),
-                  ),
-
-                // Section 5: Markers
-                if (effectiveType == 'Line')
-                  PropertySection(
-                    title: 'Markers',
-                    icon: Icons.scatter_plot,
-                    commandNotifier: sectionCommands,
-                    children: [
-                      PropertyRow(
-                        label: 'Marker Visible',
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: PrimeSwitch(
-                            value: props.markerVisible,
-                            onChanged: (val) {
-                              ProjectState.instance.updateTableProperties(
-                                nodeId,
-                                props.copyWith(markerVisible: val),
-                              );
-                            },
                           ),
-                        ),
-                      ),
-                      PropertyRow(
-                        label: 'Marker Shape',
-                        child: PrimeSelect<String>(
-                          value: props.markerType,
-                          options: const {
-                            'Circle': 'Circle (●)',
-                            'Square': 'Square (■)',
-                            'Cross': 'Cross (+)',
-                            'X': 'X Marker (×)',
-                            'Triangle up': 'Triangle Up (▲)',
-                            'Triangle down': 'Triangle Down (▼)',
-                          },
-                          onChanged: (val) {
-                            ProjectState.instance.updateTableProperties(
-                              nodeId,
-                              props.copyWith(markerType: val),
-                            );
-                          },
-                        ),
-                      ),
-                      PropertyRow(
-                        label: 'Marker Color',
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: PrimeColorPicker(
-                            hexColor: props.markerColor,
-                            label: 'Marker Color',
-                            onChanged: (c) {
-                              ProjectState.instance.updateTableProperties(
-                                nodeId,
-                                props.copyWith(markerColor: c),
-                              );
-                            },
+                          PropertyRow(
+                            label: 'Line Pattern',
+                            child: PrimeSelect<String>(
+                              value: props.lineStyle,
+                              options: const {
+                                'Full': 'Solid (Full)',
+                                'Dashed': 'Dashed (── ──)',
+                                'Dotted': 'Dotted (••••)',
+                                'Dash-Dot': 'Dash-Dot (── • ──)',
+                              },
+                              onChanged: (val) {
+                                ProjectState.instance.updateTableProperties(
+                                  nodeId,
+                                  props.copyWith(lineStyle: val),
+                                );
+                              },
+                            ),
                           ),
-                        ),
-                      ),
-                      if (props.markerVisible)
-                        PropertyRow(
-                          label: 'Marker Size',
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: SliderTheme(
-                                  data: SliderTheme.of(context).copyWith(
-                                    trackHeight: 2,
-                                    thumbShape: const RoundSliderThumbShape(
-                                      enabledThumbRadius: 5,
+                          PropertyRow(
+                            label: 'Line Color',
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: PrimeColorPicker(
+                                hexColor: props.lineColor,
+                                label: 'Line Color',
+                                onChanged: (c) {
+                                  ProjectState.instance.updateTableProperties(
+                                    nodeId,
+                                    props.copyWith(lineColor: c),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                          if (mappings != null)
+                            ..._buildSeriesColorRows(props, mappings),
+                          PropertyRow(
+                            label: 'Thickness',
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 2,
+                                      thumbShape: const RoundSliderThumbShape(
+                                        enabledThumbRadius: 5,
+                                      ),
+                                      overlayShape:
+                                          const RoundSliderOverlayShape(
+                                            overlayRadius: 10,
+                                          ),
+                                      activeTrackColor:
+                                          PrimeTheme.primaryAccent,
+                                      inactiveTrackColor: PrimeTheme.borderSide,
+                                      thumbColor: Colors.white,
                                     ),
-                                    overlayShape: const RoundSliderOverlayShape(
-                                      overlayRadius: 10,
+                                    child: Slider(
+                                      value: props.lineThickness.clamp(
+                                        0.5,
+                                        10.0,
+                                      ),
+                                      min: 0.5,
+                                      max: 10.0,
+                                      onChanged: (val) {
+                                        ProjectState.instance
+                                            .updateTableProperties(
+                                              nodeId,
+                                              props.copyWith(
+                                                lineThickness: val,
+                                              ),
+                                            );
+                                      },
                                     ),
-                                    activeTrackColor: PrimeTheme.primaryAccent,
-                                    inactiveTrackColor: PrimeTheme.borderSide,
-                                    thumbColor: Colors.white,
                                   ),
-                                  child: Slider(
-                                    value: props.markerSize.clamp(1.0, 16.0),
-                                    min: 1.0,
-                                    max: 16.0,
+                                ),
+                                const SizedBox(width: 6),
+                                SizedBox(
+                                  width: 58,
+                                  child: PrimeNumberField(
+                                    value: props.lineThickness,
+                                    step: 0.5,
+                                    min: 0.5,
+                                    max: 20.0,
+                                    precision: 1,
                                     onChanged: (val) {
-                                      ProjectState.instance
-                                          .updateTableProperties(
-                                            nodeId,
-                                            props.copyWith(markerSize: val),
-                                          );
+                                      if (val != null) {
+                                        ProjectState.instance
+                                            .updateTableProperties(
+                                              nodeId,
+                                              props.copyWith(
+                                                lineThickness: val,
+                                              ),
+                                            );
+                                      }
                                     },
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 6),
-                              SizedBox(
-                                width: 58,
-                                child: PrimeNumberField(
-                                  value: props.markerSize,
-                                  step: 0.5,
-                                  min: 1.0,
-                                  max: 20.0,
-                                  precision: 1,
-                                  onChanged: (val) {
-                                    if (val != null) {
-                                      ProjectState.instance
-                                          .updateTableProperties(
-                                            nodeId,
-                                            props.copyWith(markerSize: val),
-                                          );
-                                    }
-                                  },
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
+                        ],
+                      ),
 
-                // Section 4: Error Bars
-                PropertySection(
-                  title: 'Error Bars',
-                  icon: Icons.error_outline,
-                  commandNotifier: sectionCommands,
-                  children: [
-                    PropertyRow(
-                      label: 'Show Error Bars',
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: PrimeSwitch(
-                          value: props.showErrorBars,
-                          onChanged: (val) {
+                    // Section 4: Area Fill
+                    if (effectiveType == 'Line')
+                      _AreaFillSection(
+                        sectionCommands: sectionCommands,
+                        fillArea: props.fillArea,
+                        fillOpacity: props.fillOpacity,
+                        lineColor: props.lineColor,
+                        fillColor: props.fillColor,
+                        onFillAreaChanged: (val) =>
                             ProjectState.instance.updateTableProperties(
                               nodeId,
-                              props.copyWith(showErrorBars: val),
-                            );
-                          },
-                        ),
+                              props.copyWith(fillArea: val),
+                            ),
+                        onFillOpacityChanged: (val) =>
+                            ProjectState.instance.updateTableProperties(
+                              nodeId,
+                              props.copyWith(fillOpacity: val),
+                            ),
+                        onFillColorChanged: (val) =>
+                            ProjectState.instance.updateTableProperties(
+                              nodeId,
+                              props.copyWith(fillColor: () => val),
+                            ),
                       ),
-                    ),
-                    PropertyRow(
-                      label: 'Error Bar Color',
-                      child: _ThemeColorRow(
-                        value: props.errorBarColor,
-                        label: 'Error Bar Color',
-                        fallback: props.lineColor,
-                        resetTooltip: 'Match line color',
-                        onChanged: (val) {
-                          ProjectState.instance.updateTableProperties(
-                            nodeId,
-                            props.copyWith(errorBarColor: () => val),
-                          );
-                        },
+
+                    // Section 5: Markers
+                    if (effectiveType == 'Line')
+                      PropertySection(
+                        title: 'Markers',
+                        icon: Icons.scatter_plot,
+                        commandNotifier: sectionCommands,
+                        children: [
+                          PropertyRow(
+                            label: 'Marker Visible',
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: PrimeSwitch(
+                                value: props.markerVisible,
+                                onChanged: (val) {
+                                  ProjectState.instance.updateTableProperties(
+                                    nodeId,
+                                    props.copyWith(markerVisible: val),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                          PropertyRow(
+                            label: 'Marker Shape',
+                            child: PrimeSelect<String>(
+                              value: props.markerType,
+                              options: const {
+                                'Circle': 'Circle (●)',
+                                'Square': 'Square (■)',
+                                'Cross': 'Cross (+)',
+                                'X': 'X Marker (×)',
+                                'Triangle up': 'Triangle Up (▲)',
+                                'Triangle down': 'Triangle Down (▼)',
+                              },
+                              onChanged: (val) {
+                                ProjectState.instance.updateTableProperties(
+                                  nodeId,
+                                  props.copyWith(markerType: val),
+                                );
+                              },
+                            ),
+                          ),
+                          PropertyRow(
+                            label: 'Marker Color',
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: PrimeColorPicker(
+                                hexColor: props.markerColor,
+                                label: 'Marker Color',
+                                onChanged: (c) {
+                                  ProjectState.instance.updateTableProperties(
+                                    nodeId,
+                                    props.copyWith(markerColor: c),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                          if (props.markerVisible)
+                            PropertyRow(
+                              label: 'Marker Size',
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: SliderTheme(
+                                      data: SliderTheme.of(context).copyWith(
+                                        trackHeight: 2,
+                                        thumbShape: const RoundSliderThumbShape(
+                                          enabledThumbRadius: 5,
+                                        ),
+                                        overlayShape:
+                                            const RoundSliderOverlayShape(
+                                              overlayRadius: 10,
+                                            ),
+                                        activeTrackColor:
+                                            PrimeTheme.primaryAccent,
+                                        inactiveTrackColor:
+                                            PrimeTheme.borderSide,
+                                        thumbColor: Colors.white,
+                                      ),
+                                      child: Slider(
+                                        value: props.markerSize.clamp(
+                                          1.0,
+                                          16.0,
+                                        ),
+                                        min: 1.0,
+                                        max: 16.0,
+                                        onChanged: (val) {
+                                          ProjectState.instance
+                                              .updateTableProperties(
+                                                nodeId,
+                                                props.copyWith(markerSize: val),
+                                              );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  SizedBox(
+                                    width: 58,
+                                    child: PrimeNumberField(
+                                      value: props.markerSize,
+                                      step: 0.5,
+                                      min: 1.0,
+                                      max: 20.0,
+                                      precision: 1,
+                                      onChanged: (val) {
+                                        if (val != null) {
+                                          ProjectState.instance
+                                              .updateTableProperties(
+                                                nodeId,
+                                                props.copyWith(markerSize: val),
+                                              );
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
                       ),
-                    ),
-                    if (effectiveType == 'Bar')
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          normalizedBarOrientation(
-                                    graphProps?.barOrientation,
-                                  ) ==
-                                  'Horizontal'
-                              ? 'Horizontal bars use the ±X error columns.'
-                              : 'Vertical bars use the ±Y error columns.',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: PrimeTheme.textSecondary,
+
+                    // Section 4: Error Bars
+                    PropertySection(
+                      title: 'Error Bars',
+                      icon: Icons.error_outline,
+                      commandNotifier: sectionCommands,
+                      children: [
+                        PropertyRow(
+                          label: 'Show Error Bars',
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: PrimeSwitch(
+                              value: props.showErrorBars,
+                              onChanged: (val) {
+                                ProjectState.instance.updateTableProperties(
+                                  nodeId,
+                                  props.copyWith(showErrorBars: val),
+                                );
+                              },
+                            ),
                           ),
                         ),
-                      ),
+                        PropertyRow(
+                          label: 'Error Bar Color',
+                          child: _ThemeColorRow(
+                            value: props.errorBarColor,
+                            label: 'Error Bar Color',
+                            fallback: props.lineColor,
+                            resetTooltip: 'Match line color',
+                            onChanged: (val) {
+                              ProjectState.instance.updateTableProperties(
+                                nodeId,
+                                props.copyWith(errorBarColor: () => val),
+                              );
+                            },
+                          ),
+                        ),
+                        if (table != null && mappings != null)
+                          ..._buildErrorTargetRows(
+                            context,
+                            props,
+                            table,
+                            mappings,
+                          ),
+                        if (effectiveType == 'Bar')
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              normalizedBarOrientation(
+                                        graphProps?.barOrientation,
+                                      ) ==
+                                      'Horizontal'
+                                  ? 'Horizontal bars use the ±X error columns.'
+                                  : 'Vertical bars use the ±Y error columns.',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: PrimeTheme.textSecondary,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
-                ),
-              ],
+                );
+              },
             );
           },
         );
@@ -2991,7 +3034,147 @@ class _TableInspector extends StatelessWidget {
     );
   }
 
-  Widget _buildBarStyleSection(BuildContext context, TableProperties props) {
+  List<Widget> _buildErrorTargetRows(
+    BuildContext context,
+    TableProperties props,
+    DTODataTable table,
+    ResolvedTableMappings mappings,
+  ) {
+    if (mappings.errorColumns.isEmpty) return const <Widget>[];
+    final rows = <Widget>[];
+    for (final error in mappings.errorColumns) {
+      final errorColumn = table.columns[error.errorColIndex];
+      final options = <String, String>{
+        'Auto': 'Auto (smart pairing)',
+        if (mappings.ySeries.length > 1) 'All': 'All Y Columns',
+        for (final series in mappings.ySeries)
+          'Column:${series.yColIndex}': series.yColumn.name,
+        'None': 'None',
+      };
+      String current;
+      if (error.mode == 'Column' && error.explicitTargetColIndex != null) {
+        current = 'Column:${error.explicitTargetColIndex}';
+        if (!options.containsKey(current)) current = 'None';
+      } else if (error.mode == 'Column') {
+        current = 'None';
+      } else {
+        current = error.mode;
+      }
+      rows.add(
+        PropertyRow(
+          label: '${errorRoleBadge(errorColumn.role)} ${errorColumn.name}',
+          child: PrimeSelect<String>(
+            value: current,
+            options: options,
+            onChanged: (value) {
+              if (value.startsWith('Column:')) {
+                final target = int.tryParse(value.substring('Column:'.length));
+                if (target == null) return;
+                ProjectState.instance.updateTableProperties(
+                  nodeId,
+                  props.copyWith(
+                    errorBindings: upsertErrorColumnBinding(
+                      props.errorBindings,
+                      error.errorColIndex,
+                      'Column',
+                      targetCol: target,
+                    ),
+                  ),
+                );
+              } else {
+                ProjectState.instance.updateTableProperties(
+                  nodeId,
+                  props.copyWith(
+                    errorBindings: upsertErrorColumnBinding(
+                      props.errorBindings,
+                      error.errorColIndex,
+                      value,
+                    ),
+                  ),
+                );
+              }
+            },
+          ),
+        ),
+      );
+    }
+    return rows;
+  }
+
+  List<Widget> _buildSeriesColorRows(
+    TableProperties props,
+    ResolvedTableMappings mappings,
+  ) {
+    if (mappings.ySeries.length <= 1) return const <Widget>[];
+    final rows = <Widget>[];
+    for (final series in mappings.ySeries.skip(1)) {
+      final hasOverride = props.ySeriesColors.any(
+        (item) => item.colIndex.toInt() == series.yColIndex,
+      );
+      rows.add(
+        PropertyRow(
+          label: '${series.yColumn.name} Color',
+          child: Row(
+            children: [
+              PrimeColorPicker(
+                hexColor: series.seriesColorHex,
+                label: '${series.yColumn.name} Color',
+                onChanged: (color) {
+                  ProjectState.instance.updateTableProperties(
+                    nodeId,
+                    props.copyWith(
+                      ySeriesColors: upsertYSeriesColor(
+                        props.ySeriesColors,
+                        series.yColIndex,
+                        color,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (hasOverride) ...[
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: 'Reset to palette color',
+                  child: InkWell(
+                    onTap: () {
+                      ProjectState.instance.updateTableProperties(
+                        nodeId,
+                        props.copyWith(
+                          ySeriesColors: upsertYSeriesColor(
+                            props.ySeriesColors,
+                            series.yColIndex,
+                            null,
+                          ),
+                        ),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.restart_alt,
+                        size: 13,
+                        color: PrimeTheme.primaryAccent.withValues(alpha: 0.8),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+    return rows;
+  }
+
+  Widget _buildBarStyleSection(
+    BuildContext context,
+    TableProperties props,
+    DTODataTable? table,
+    ResolvedTableMappings? mappings,
+  ) {
     return PropertySection(
       title: 'Bar Style',
       icon: Icons.bar_chart,
@@ -3028,6 +3211,7 @@ class _TableInspector extends StatelessWidget {
             ),
           ),
         ),
+        if (mappings != null) ..._buildSeriesColorRows(props, mappings),
         PropertyRow(
           label: 'Opacity',
           child: Row(

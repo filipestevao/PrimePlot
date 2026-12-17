@@ -9,21 +9,19 @@
 
 /// Matplotlib Tab10 — the default series cycle.
 pub const TAB10: [&str; 10] = [
-    "#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD", "#8C564B", "#E377C2",
-    "#7F7F7F", "#BCBD22", "#17BECF",
+    "#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD", "#8C564B", "#E377C2", "#7F7F7F",
+    "#BCBD22", "#17BECF",
 ];
 
 /// ColorBrewer Set1 (qualitative, colorblind-friendlier subset order).
 pub const SET1: [&str; 8] = [
-    "#E41A1C", "#377EB8", "#4DAF4A", "#984EA3", "#FF7F00", "#FFFF33", "#A65628",
-    "#F781BF",
+    "#E41A1C", "#377EB8", "#4DAF4A", "#984EA3", "#FF7F00", "#FFFF33", "#A65628", "#F781BF",
 ];
 
 /// Scientific Neon — PrimePlot's bright-on-dark set (mirrors the Dart
 /// `AcademicPalettes.neonScientific` quick-picker).
 pub const NEON: [&str; 8] = [
-    "#00C3FF", "#FF5252", "#69F0AE", "#FFD740", "#E040FB", "#FFFFFF", "#90A4AE",
-    "#FF6E40",
+    "#00C3FF", "#FF5252", "#69F0AE", "#FFD740", "#E040FB", "#FFFFFF", "#90A4AE", "#FF6E40",
 ];
 
 /// Canonical palette names in UI order.
@@ -181,8 +179,8 @@ pub fn apply_palette(graph_id: String, palette: String) -> Result<(), String> {
 
     // Snapshot + release before touching property stores (lock ordering).
     let tree = crate::api::project::snapshot_tree_engine();
-    let graph = find_graph(&tree, &graph_id)
-        .ok_or_else(|| format!("graph '{graph_id}' not found"))?;
+    let graph =
+        find_graph(&tree, &graph_id).ok_or_else(|| format!("graph '{graph_id}' not found"))?;
 
     // Pie graphs own a slice palette instead of per-curve line colors.
     let mut graph_props = crate::api::properties::get_graph_properties(graph_id.clone());
@@ -191,8 +189,7 @@ pub fn apply_palette(graph_id: String, palette: String) -> Result<(), String> {
         crate::api::properties::set_graph_properties(graph_id, graph_props);
         for child in &graph.children {
             if matches!(child.node_type, data_engine::NodeType::Dataset) {
-                let mut props =
-                    crate::api::properties::get_table_properties(child.id.clone());
+                let mut props = crate::api::properties::get_table_properties(child.id.clone());
                 if !props.slice_colors.is_empty() {
                     props.slice_colors.clear();
                     crate::api::properties::set_table_properties(child.id.clone(), props);
@@ -207,15 +204,13 @@ pub fn apply_palette(graph_id: String, palette: String) -> Result<(), String> {
         let color = colors[i % colors.len()].to_string();
         match child.node_type {
             data_engine::NodeType::Dataset => {
-                let mut props =
-                    crate::api::properties::get_table_properties(child.id.clone());
+                let mut props = crate::api::properties::get_table_properties(child.id.clone());
                 props.line_color = color;
                 crate::api::properties::set_table_properties(child.id.clone(), props);
                 i += 1;
             }
             data_engine::NodeType::Function => {
-                let mut props =
-                    crate::api::properties::get_function_properties(child.id.clone());
+                let mut props = crate::api::properties::get_function_properties(child.id.clone());
                 props.line_color = color;
                 crate::api::properties::set_function_properties(child.id.clone(), props);
                 i += 1;
@@ -248,8 +243,7 @@ fn find_graph<'a>(
 /// case-insensitively against stored `line_color` values). Falls back to
 /// cycling by sibling count once the palette is exhausted.
 pub(crate) fn next_color_for_siblings(sibling_dataset_ids: &[String]) -> String {
-    next_combined_color(Some(sibling_dataset_ids), None)
-        .unwrap_or_else(|| TAB10[0].to_string())
+    next_combined_color(Some(sibling_dataset_ids), None).unwrap_or_else(|| TAB10[0].to_string())
 }
 
 /// First unused Tab10 color across dataset + function siblings of a graph.
@@ -264,7 +258,11 @@ pub(crate) fn next_combined_color(
     let table_props = crate::api::properties::snapshot_table_props();
     let fn_props = crate::api::properties::snapshot_function_props();
     let mut used: Vec<String> = Vec::new();
-    for id in dataset_ids.unwrap_or(&[]).iter().chain(function_ids.unwrap_or(&[])) {
+    for id in dataset_ids
+        .unwrap_or(&[])
+        .iter()
+        .chain(function_ids.unwrap_or(&[]))
+    {
         let color = table_props
             .get(id)
             .map(|p| p.line_color.clone())
@@ -285,11 +283,7 @@ pub(crate) fn next_combined_color(
 /// Initializes a newborn curve's props: Display Name follows the node name
 /// (so legend label and inspector agree from the start) and, when born
 /// under a graph (`color` present), the next unused Tab10 color.
-pub(crate) fn init_curve_props(
-    table_id: &str,
-    display_name: &str,
-    color: Option<String>,
-) {
+pub(crate) fn init_curve_props(table_id: &str, display_name: &str, color: Option<String>) {
     let mut props = crate::api::properties::get_table_properties(table_id.to_string());
     if let Some(c) = color {
         props.line_color = c;
@@ -301,11 +295,7 @@ pub(crate) fn init_curve_props(
 /// Initializes a newborn function's props: Display Name follows the node
 /// name and, when born under a graph, the next palette color. No-op
 /// off-graph (lazy defaults apply on first read).
-pub(crate) fn init_function_props(
-    node_id: &str,
-    display_name: &str,
-    color: Option<String>,
-) {
+pub(crate) fn init_function_props(node_id: &str, display_name: &str, color: Option<String>) {
     if color.is_none() {
         return;
     }
@@ -345,8 +335,7 @@ mod tests {
             ("table_1".to_string(), test_props("#1f77b4")),
             ("table_2".to_string(), test_props("#FF7F0E")),
         ]));
-        let color =
-            next_color_for_siblings(&["table_1".to_string(), "table_2".to_string()]);
+        let color = next_color_for_siblings(&["table_1".to_string(), "table_2".to_string()]);
         assert_eq!(color, "#2CA02C");
         crate::api::properties::clear_all_property_stores();
     }
@@ -415,7 +404,8 @@ mod tests {
         // Custom palettes merge in from the config dir, so isolate from the
         // developer's real config file while serialized on TEST_MUTEX.
         let _lock = crate::api::properties::TEST_MUTEX.lock().unwrap();
-        let dir = std::env::temp_dir().join(format!("primeplot_palette_list_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("primeplot_palette_list_{}", std::process::id()));
         let old = std::env::var("XDG_CONFIG_HOME").ok();
         // SAFETY: TEST_MUTEX serializes store-backed tests in this binary.
         unsafe { std::env::set_var("XDG_CONFIG_HOME", &dir) };
@@ -531,8 +521,7 @@ mod tests {
 
     fn mixed_curve_tree() -> data_engine::ProjectNode {
         use data_engine::NodeType as EngineNodeType;
-        let mut root =
-            data_engine::ProjectNode::new("root_1", "Workspace", EngineNodeType::Folder);
+        let mut root = data_engine::ProjectNode::new("root_1", "Workspace", EngineNodeType::Folder);
         let mut graph = data_engine::ProjectNode::new("graph_1", "Graph", EngineNodeType::Plot);
         graph.add_child(data_engine::ProjectNode::new(
             "table_1",
@@ -650,9 +639,11 @@ mod tests {
         assert!(t1.slice_colors.is_empty());
         // Pie palette application leaves per-curve line colors untouched.
         assert_eq!(t1.line_color, "#ABCDEF");
-        assert!(crate::api::properties::get_table_properties("table_2".to_string())
-            .slice_colors
-            .is_empty());
+        assert!(
+            crate::api::properties::get_table_properties("table_2".to_string())
+                .slice_colors
+                .is_empty()
+        );
 
         crate::api::project::restore_tree_engine(saved_tree);
         crate::api::project::restore_tables_engine(saved_tables);
@@ -696,11 +687,7 @@ mod tests {
 
         // Partial overrides mix with the palette; blank entries fall back.
         let mut t1 = crate::api::properties::get_table_properties("table_1".to_string());
-        t1.slice_colors = vec![
-            "#010203".to_string(),
-            String::new(),
-            "#040506".to_string(),
-        ];
+        t1.slice_colors = vec!["#010203".to_string(), String::new(), "#040506".to_string()];
         crate::api::properties::set_table_properties("table_1".to_string(), t1);
 
         let colors = graph_curve_colors("graph_1".to_string()).unwrap();
