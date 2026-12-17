@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/number_format.dart';
 import '../../core/state.dart';
 import '../../core/theme.dart';
+import '../../core/update_checker.dart';
 import '../components/prime_switch.dart';
 import '../components/shortcut_map.dart';
 
@@ -26,8 +27,56 @@ class SettingsDialog extends StatefulWidget {
   State<SettingsDialog> createState() => _SettingsDialogState();
 }
 
+enum _UpdateCheckFeedback { upToDate, available, failed }
+
 class _SettingsDialogState extends State<SettingsDialog> {
   _SettingsTab _tab = _SettingsTab.appearance;
+  bool _checkingForUpdates = false;
+  _UpdateCheckFeedback? _updateCheckFeedback;
+  String? _availableUpdateVersion;
+
+  Future<void> _checkForUpdatesNow() async {
+    if (_checkingForUpdates) return;
+    final st = ProjectState.instance;
+    setState(() {
+      _checkingForUpdates = true;
+      _updateCheckFeedback = null;
+      _availableUpdateVersion = null;
+    });
+    final result = await checkForUpdatesNow(context, st.appVersion);
+    if (!mounted) return;
+    setState(() {
+      _checkingForUpdates = false;
+      switch (result.outcome) {
+        case UpdateCheckOutcome.updateAvailable:
+          _updateCheckFeedback = _UpdateCheckFeedback.available;
+          _availableUpdateVersion = result.latestVersion;
+        case UpdateCheckOutcome.upToDate:
+          _updateCheckFeedback = _UpdateCheckFeedback.upToDate;
+        case UpdateCheckOutcome.failed:
+          _updateCheckFeedback = _UpdateCheckFeedback.failed;
+      }
+    });
+  }
+
+  String? _updateCheckMessage() {
+    switch (_updateCheckFeedback) {
+      case null:
+        return null;
+      case _UpdateCheckFeedback.upToDate:
+        final version = ProjectState.instance.appVersion;
+        return version.isEmpty
+            ? 'You are up to date.'
+            : 'You are up to date (v$version).';
+      case _UpdateCheckFeedback.available:
+        final version = _availableUpdateVersion;
+        return version == null
+            ? 'An update is available.'
+            : 'Update available: v$version.';
+      case _UpdateCheckFeedback.failed:
+        return 'Could not check for updates. Check your connection and try again.';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -77,8 +126,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                                 _SidebarEntry(
                                   tab: t,
                                   selected: _tab == t,
-                                  onTap: () =>
-                                      setState(() => _tab = t),
+                                  onTap: () => setState(() => _tab = t),
                                 ),
                             ],
                           ),
@@ -168,7 +216,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
                       Text(
                         'When enabled, PrimePlot checks GitHub for new releases '
                         'on startup and shows a notification when an update is '
-                        'available.',
+                        'available. Use the button below to check at any time.',
                         style: TextStyle(
                           fontSize: 11,
                           color: PrimeTheme.textSecondary,
@@ -184,6 +232,54 @@ class _SettingsDialogState extends State<SettingsDialog> {
                 ),
               ],
             ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('check-for-updates-now'),
+                  onPressed: _checkingForUpdates ? null : _checkForUpdatesNow,
+                  icon: _checkingForUpdates
+                      ? SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.5,
+                            color: PrimeTheme.primaryAccent,
+                          ),
+                        )
+                      : const Icon(Icons.refresh, size: 14),
+                  label: const Text('Check for Updates Now'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: PrimeTheme.textPrimary,
+                    disabledForegroundColor: PrimeTheme.textSecondary,
+                    side: BorderSide(color: PrimeTheme.borderSide),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    textStyle: const TextStyle(fontSize: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (_updateCheckMessage() case final message?) ...[
+              const SizedBox(height: 8),
+              Text(
+                message,
+                key: const ValueKey('check-for-updates-status'),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: switch (_updateCheckFeedback) {
+                    _UpdateCheckFeedback.failed => const Color(0xFFF87171),
+                    _UpdateCheckFeedback.available => PrimeTheme.primaryAccent,
+                    _ => PrimeTheme.textSecondary,
+                  },
+                ),
+              ),
+            ],
           ],
         );
       },
@@ -216,7 +312,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
         _ThemeOptionCard(
           themeId: 'dark',
           title: 'Dark',
-          description: 'Neutral charcoal dark palette with high contrast and blue accents.',
+          description:
+              'Neutral charcoal dark palette with high contrast and blue accents.',
           accentColor: darkTokens.primaryAccent,
           panelColor: darkTokens.panelBackground,
           canvasColor: darkTokens.canvasBackground,
@@ -243,8 +340,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   Widget _dataLocaleTab() {
     final st = ProjectState.instance;
     return ListenableBuilder(
-      listenable:
-          Listenable.merge([st.decimalSeparator, st.useThousands]),
+      listenable: Listenable.merge([st.decimalSeparator, st.useThousands]),
       builder: (context, _) {
         final sep = st.decimalSeparator.value;
         final grouped = st.useThousands.value;
@@ -279,10 +375,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
             const SizedBox(height: 12),
             Text(
               'Sample: ${formatNumber(1234567.891, precision: 1)}',
-              style: TextStyle(
-                fontSize: 12,
-                color: PrimeTheme.textSecondary,
-              ),
+              style: TextStyle(fontSize: 12, color: PrimeTheme.textSecondary),
             ),
             const SizedBox(height: 12),
             Row(
@@ -306,10 +399,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
             const SizedBox(height: 4),
             Text(
               'Display only. Files export ungrouped, so they stay machine-readable.',
-              style: TextStyle(
-                fontSize: 11,
-                color: PrimeTheme.textSecondary,
-              ),
+              style: TextStyle(fontSize: 11, color: PrimeTheme.textSecondary),
             ),
           ],
         );
@@ -322,11 +412,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       child: Row(
         children: [
-          Icon(
-            Icons.settings,
-            size: 18,
-            color: PrimeTheme.primaryAccent,
-          ),
+          Icon(Icons.settings, size: 18, color: PrimeTheme.primaryAccent),
           const SizedBox(width: 10),
           Text(
             'Settings',
@@ -377,10 +463,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         const SizedBox(height: 4),
         Text(
           subtitle,
-          style: TextStyle(
-            fontSize: 12,
-            color: PrimeTheme.textSecondary,
-          ),
+          style: TextStyle(fontSize: 12, color: PrimeTheme.textSecondary),
         ),
       ],
     );
@@ -395,10 +478,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
           const SizedBox(width: 6),
           Text(
             'Preferences are saved automatically.',
-            style: TextStyle(
-              fontSize: 11.5,
-              color: PrimeTheme.textSecondary,
-            ),
+            style: TextStyle(fontSize: 11.5, color: PrimeTheme.textSecondary),
           ),
           const Spacer(),
           TextButton(
@@ -406,10 +486,15 @@ class _SettingsDialogState extends State<SettingsDialog> {
               backgroundColor: PrimeTheme.primaryAccent,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
             ),
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Done', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            child: const Text(
+              'Done',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       ),
@@ -435,8 +520,7 @@ class _SidebarEntry extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(4),
         child: Container(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
             color: selected
                 ? PrimeTheme.primaryAccent.withValues(alpha: 0.15)
@@ -460,8 +544,7 @@ class _SidebarEntry extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12,
-                    fontWeight:
-                        selected ? FontWeight.w600 : FontWeight.w400,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                     color: selected
                         ? PrimeTheme.primaryAccent
                         : PrimeTheme.textPrimary,
@@ -511,8 +594,8 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
     final borderColor = widget.isSelected
         ? PrimeTheme.primaryAccent
         : (_isHovered
-            ? PrimeTheme.textSecondary.withValues(alpha: 0.5)
-            : PrimeTheme.borderSide);
+              ? PrimeTheme.textSecondary.withValues(alpha: 0.5)
+              : PrimeTheme.borderSide);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -542,7 +625,9 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
                 decoration: BoxDecoration(
                   color: widget.canvasColor,
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: widget.accentColor.withValues(alpha: 0.5)),
+                  border: Border.all(
+                    color: widget.accentColor.withValues(alpha: 0.5),
+                  ),
                 ),
                 padding: const EdgeInsets.all(4),
                 child: Column(
@@ -564,7 +649,9 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
                           height: 8,
                           decoration: BoxDecoration(
                             color: widget.panelColor,
-                            border: Border.all(color: widget.accentColor.withValues(alpha: 0.3)),
+                            border: Border.all(
+                              color: widget.accentColor.withValues(alpha: 0.3),
+                            ),
                             shape: BoxShape.circle,
                           ),
                         ),
@@ -623,11 +710,7 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
                   ),
                 ),
                 child: widget.isSelected
-                    ? const Icon(
-                        Icons.check,
-                        size: 12,
-                        color: Colors.white,
-                      )
+                    ? const Icon(Icons.check, size: 12, color: Colors.white)
                     : null,
               ),
             ],

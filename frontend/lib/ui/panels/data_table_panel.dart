@@ -3402,7 +3402,7 @@ class _DataTablePanelState extends State<DataTablePanel> {
           _handleCellPointerDown(tableData, rowIndex, colIndex, event),
       child: Container(
         width: _colWidth(tableData, colIndex),
-        padding: const EdgeInsets.symmetric(vertical: 6.0, horizontal: 12.0),
+        padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 12.0),
         alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
           color: isEditing
@@ -3410,19 +3410,25 @@ class _DataTablePanelState extends State<DataTablePanel> {
               : (isSelected
                     ? PrimeTheme.primaryAccent.withValues(alpha: 0.18)
                     : Colors.transparent),
-          border: (isEditing || isActive)
-              ? Border.all(color: PrimeTheme.primaryAccent, width: 1.2)
-              : Border(
-                  right: BorderSide(
-                    color: PrimeTheme.borderSide.withValues(alpha: 0.5),
-                  ),
-                ),
+          border: Border(
+            right: BorderSide(
+              color: PrimeTheme.borderSide.withValues(alpha: 0.5),
+            ),
+          ),
         ),
+        // Draw the focus/selection outline as a foreground decoration so its
+        // border width does not inset the child and clip the text baseline.
+        foregroundDecoration: (isEditing || isActive)
+            ? BoxDecoration(
+                border: Border.all(color: PrimeTheme.primaryAccent, width: 1.2),
+              )
+            : null,
         child: isEditing
             ? TextField(
                 key: const ValueKey('table-inline-editor'),
                 controller: _editController,
                 focusNode: _editorFocus,
+                selectAllOnFocus: false,
                 style: TextStyle(fontSize: 12, color: PrimeTheme.primaryAccent),
                 decoration: const InputDecoration(
                   isDense: true,
