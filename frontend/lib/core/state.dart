@@ -361,6 +361,10 @@ class ProjectState {
   /// Path of the currently open `.primeplot` file (null = untitled).
   final ValueNotifier<String?> currentFilePath = ValueNotifier(null);
 
+  /// App version recorded in the manifest of the currently open file
+  /// (null for untitled projects or files without recorded version).
+  final ValueNotifier<String?> savedAppVersion = ValueNotifier(null);
+
   /// True when in-memory state differs from the last save / load / new.
   final ValueNotifier<bool> isDirty = ValueNotifier(false);
 
@@ -589,6 +593,7 @@ class ProjectState {
     activeTable.value = getEmptyTableData();
     projectTree.value = getProjectTree();
     currentFilePath.value = null;
+    savedAppVersion.value = null;
     _homeViews.clear();
     clearSelectedColumn();
     markClean();
@@ -1785,8 +1790,10 @@ class ProjectState {
   /// Persists current Rust state to [path]. Sets path + clean on success.
   String? saveToPath(String path) {
     try {
-      persist.saveProject(path: path);
+      final version = appVersion.trim();
+      persist.saveProject(path: path, appVersion: version);
       currentFilePath.value = path;
+      savedAppVersion.value = version.isEmpty ? null : version;
       markClean();
       return null;
     } catch (e) {
@@ -1806,8 +1813,13 @@ class ProjectState {
   String? openFromPath(String path) {
     checkpointCoalesced();
     try {
-      final tree = persist.loadProject(path: path);
-      _applyRestoredTree(tree, path);
+      final loaded = persist.loadProject(path: path);
+      final version = loaded.appVersion.trim();
+      _applyRestoredTree(
+        loaded.tree,
+        path,
+        savedVersion: version.isEmpty ? null : version,
+      );
       return null;
     } catch (e) {
       return e.toString();
@@ -1821,9 +1833,14 @@ class ProjectState {
     _applyRestoredTree(tree, null);
   }
 
-  void _applyRestoredTree(ProjectNode tree, String? path) {
+  void _applyRestoredTree(
+    ProjectNode tree,
+    String? path, {
+    String? savedVersion,
+  }) {
     projectTree.value = tree;
     currentFilePath.value = path;
+    savedAppVersion.value = savedVersion;
     selectedProjectNodeId.value = null;
     clearSelectedColumn();
     _homeViews.clear();

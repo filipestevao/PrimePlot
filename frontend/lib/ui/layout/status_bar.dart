@@ -28,6 +28,7 @@ class StatusBar extends StatelessWidget {
       listenable: Listenable.merge([
         st.projectTree,
         st.currentFilePath,
+        st.savedAppVersion,
         st.isDirty,
         st.cursorCoords,
         st.cursorCategory,
@@ -37,6 +38,7 @@ class StatusBar extends StatelessWidget {
       builder: (context, _) {
         final file = st.displayFileName;
         final dirty = st.isDirty.value ? ' *' : '';
+        final savedVersion = st.savedAppVersion.value;
         final coords = st.cursorCoords.value;
         final coordText = coords == null
             ? 'X: -   Y: -'
@@ -48,24 +50,27 @@ class StatusBar extends StatelessWidget {
             : null;
         final sliceText = st.cursorSlice.value;
         final reading = sliceText ?? barText;
-        final style = TextStyle(
-          fontSize: 11,
-          color: PrimeTheme.textSecondary,
-        );
+        final style = TextStyle(fontSize: 11, color: PrimeTheme.textSecondary);
         return Container(
           height: 20,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
             color: PrimeTheme.titleBarBackground,
-            border: Border(
-              top: BorderSide(color: PrimeTheme.borderSide),
-            ),
+            border: Border(top: BorderSide(color: PrimeTheme.borderSide)),
           ),
           child: Row(
             children: [
               Text('$file$dirty', style: style),
               const SizedBox(width: 12),
               Text('${st.nodeCount} nodes', style: style),
+              if (savedVersion != null) ...[
+                const SizedBox(width: 12),
+                Text(
+                  'Saved with v$savedVersion',
+                  key: const ValueKey('status-bar-saved-version'),
+                  style: style,
+                ),
+              ],
               const Spacer(),
               if (reading != null) ...[
                 Text(

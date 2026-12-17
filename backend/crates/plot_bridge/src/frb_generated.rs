@@ -2242,9 +2242,10 @@ fn wire__crate__api__persistence__save_project_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_path = <String>::sse_decode(&mut deserializer);
+            let api_app_version = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, String>((move || {
-                let output_ok = crate::api::persistence::save_project(api_path)?;
+                let output_ok = crate::api::persistence::save_project(api_path, api_app_version)?;
                 Ok(output_ok)
             })())
         },
@@ -3325,6 +3326,18 @@ impl SseDecode for Vec<crate::api::transforms::SeriesStatistics> {
     }
 }
 
+impl SseDecode for crate::api::persistence::LoadedProject {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_tree = <crate::api::project::ProjectNode>::sse_decode(deserializer);
+        let mut var_appVersion = <String>::sse_decode(deserializer);
+        return crate::api::persistence::LoadedProject {
+            tree: var_tree,
+            app_version: var_appVersion,
+        };
+    }
+}
+
 impl SseDecode for crate::api::project::NodeType {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4016,6 +4029,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::history::HistoryStatus>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::persistence::LoadedProject {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.tree.into_into_dart().into_dart(),
+            self.app_version.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::persistence::LoadedProject
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::persistence::LoadedProject>
+    for crate::api::persistence::LoadedProject
+{
+    fn into_into_dart(self) -> crate::api::persistence::LoadedProject {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::project::NodeType {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -4531,6 +4565,14 @@ impl SseEncode for Vec<crate::api::transforms::SeriesStatistics> {
         for item in self {
             <crate::api::transforms::SeriesStatistics>::sse_encode(item, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::persistence::LoadedProject {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::project::ProjectNode>::sse_encode(self.tree, serializer);
+        <String>::sse_encode(self.app_version, serializer);
     }
 }
 

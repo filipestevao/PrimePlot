@@ -146,6 +146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SeriesStatistics> dco_decode_list_series_statistics(dynamic raw);
 
   @protected
+  LoadedProject dco_decode_loaded_project(dynamic raw);
+
+  @protected
   NodeType dco_decode_node_type(dynamic raw);
 
   @protected
@@ -334,6 +337,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SeriesStatistics> sse_decode_list_series_statistics(
     SseDeserializer deserializer,
   );
+
+  @protected
+  LoadedProject sse_decode_loaded_project(SseDeserializer deserializer);
 
   @protected
   NodeType sse_decode_node_type(SseDeserializer deserializer);
@@ -567,6 +573,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<SeriesStatistics> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_loaded_project(LoadedProject self, SseSerializer serializer);
 
   @protected
   void sse_encode_node_type(NodeType self, SseSerializer serializer);

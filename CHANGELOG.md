@@ -4,6 +4,35 @@ All notable changes to PrimePlot will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.4.0] - 2026-12-17
+
+### Added
+- Spreadsheet-grade Data Table with rectangular cell, row, and column selection, sticky row index and column headers, virtual trailing rows, and a selection statistics footer.
+- Full keyboard table control: `Tab` / `Shift+Tab`, `Enter` / `Shift+Enter`, arrow keys, `Home` / `End` / `Ctrl+Home` / `Ctrl+End`, `Page Up` / `Page Down`, `F2` or double-click editing, type-to-replace, `Backspace` replace, `Delete` clear, `Ctrl+A`, and `Esc` handling isolated from global shortcuts.
+- Full-precision inline cell editing and cell value bar, keeping display formatting separate from round-trip edit values.
+- Clipboard range operations for cells (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`) with TSV copy, paste broadcasting into multi-cell selections, and whole-table CSV/TSV import fallback for empty tables.
+- Drag fill handle for repeating values and extrapolating linear numeric series.
+- Cell, row, and column context menus with insert, delete, clear, sort ascending/descending, role conversion, error mapping, and column transform actions, plus resizable and auto-fit columns.
+- Multi-Y XY plotting parity: every `Y` column renders as its own series with distinct colors, per-series error bars, and `table · column` legend labels. Bar charts use per-series error columns and secondary colors as well.
+- Error-column mapping (`±X` / `±Y` to `X` / `Y`) with automatic pairing for interleaved and grouped layouts, explicit targets in the column menu and Property Inspector, header target badges, and persistence plus remapping across column edits.
+- Multi-Y graph statistics and CSV data export columns.
+- "Table editing" section in the shortcut reference.
+- Manual "Check for Updates Now" action in Settings → Advanced with progress feedback and up-to-date, update-available, or failure status messages.
+- Status bar display of the app version recorded when the open `.primeplot` file was saved.
+
+### Changed
+- Rust `data_engine` and `plot_bridge` now provide surgical cell, range, row, column, and sort endpoints, avoiding full-table FFI round-trips per edit and skipping undo checkpoints for unchanged commits.
+- `TransformPanel` statistics and expression previews refresh immediately after cell edits and structural table changes.
+- Column header menus are grouped into submenus and close when clicking outside or elsewhere in the data panel.
+- UI labels and status messages use plain punctuation and separators instead of em dashes.
+
+### Fixed
+- Active and editing cell outlines no longer inset cell content and clip the bottom of numbers or text.
+- Typing in a selected cell replaces the existing value directly; subsequent keystrokes append normally without select-all-on-focus.
+- Cell editing no longer truncates numbers to three decimal places.
+- Bar and Pie charts ignore trailing empty rows in starter or partially filled tables.
+- `.primeplot` manifests now record the actual PrimePlot version that saved the file instead of always writing `0.1.0`.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `check_delimiter`, `escape_field`, `format_cell`, `locale_decimal`, `locale_delimiter`, `pick_xy`, `table_to_delimited`, `without_header`, `write_text`
+// These functions are ignored because they are not marked as `pub`: `check_delimiter`, `escape_field`, `format_cell`, `locale_decimal`, `locale_delimiter`, `table_to_delimited`, `without_header`, `write_text`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `GraphXData`
 
 /// Exports one dataset. Delimiter `","`, `";"`, tab, or `"auto"`

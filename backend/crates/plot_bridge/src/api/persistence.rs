@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 
 const BUNDLE_FORMAT_VERSION: u32 = 1;
-const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const FALLBACK_APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProjectManifest {
@@ -40,13 +40,26 @@ pub struct ProjectManifest {
 }
 
 impl ProjectManifest {
-    fn new_now() -> Self {
+    fn new_now(app_version: &str) -> Self {
+        let version = app_version.trim();
         Self {
             format_version: BUNDLE_FORMAT_VERSION,
-            app_version: APP_VERSION.to_string(),
+            app_version: if version.is_empty() {
+                FALLBACK_APP_VERSION.to_string()
+            } else {
+                version.to_string()
+            },
             creation_date: chrono::Utc::now().to_rfc3339(),
         }
     }
+}
+
+/// Result of loading a `.primeplot` bundle: the restored project tree plus the
+/// app version recorded in the file's manifest.
+#[derive(Clone, Debug)]
+pub struct LoadedProject {
+    pub tree: crate::api::project::ProjectNode,
+    pub app_version: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -358,7 +371,7 @@ where
 }
 
 /// Compresses JSON metadata, properties, and CSV tables into `.primeplot`.
-pub(crate) fn save_project_to_zip(path: &str) -> Result<(), String> {
+pub(crate) fn save_project_to_zip(path: &str, app_version: &str) -> Result<(), String> {
     let tree = crate::api::project::snapshot_tree_engine();
     let tables = crate::api::project::snapshot_tables_engine();
     let folder_props = crate::api::properties::snapshot_folder_props();
@@ -370,7 +383,11 @@ pub(crate) fn save_project_to_zip(path: &str) -> Result<(), String> {
     let file = File::create(path).map_err(|e| format!("create archive '{path}': {e}"))?;
     let mut zip = zip::ZipWriter::new(file);
 
-    write_json_file(&mut zip, "manifest.json", &ProjectManifest::new_now())?;
+    write_json_file(
+        &mut zip,
+        "manifest.json",
+        &ProjectManifest::new_now(app_version),
+    )?;
     write_json_file(&mut zip, "project_tree.json", &tree)?;
     write_json_file(&mut zip, "properties/folder_properties.json", &folder_props)?;
     write_json_file(&mut zip, "properties/graph_properties.json", &graph_props)?;
@@ -400,6 +417,14 @@ pub(crate) fn save_project_to_zip(path: &str) -> Result<(), String> {
 /// property stores. Returns the restored engine tree on success.
 /// On failure the in-memory state is left untouched.
 pub(crate) fn load_project_from_zip(path: &str) -> Result<EngineProjectNode, String> {
+    load_project_from_zip_with_manifest(path).map(|(tree, _)| tree)
+}
+
+/// Same as [`load_project_from_zip`] but also returns the manifest so callers
+/// can inspect the app version recorded when the project was saved.
+fn load_project_from_zip_with_manifest(
+    path: &str,
+) -> Result<(EngineProjectNode, ProjectManifest), String> {
     let file = File::open(path).map_err(|e| format!("open archive '{path}': {e}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("open zip '{path}': {e}"))?;
 
@@ -463,7 +488,7 @@ pub(crate) fn load_project_from_zip(path: &str) -> Result<EngineProjectNode, Str
     crate::api::properties::restore_shape_props(shape_props);
     crate::api::project::reset_next_id_from_tree(&tree);
 
-    Ok(tree)
+    Ok((tree, manifest))
 }
 
 // ---------------------------------------------------------------------------
@@ -471,17 +496,21 @@ pub(crate) fn load_project_from_zip(path: &str) -> Result<EngineProjectNode, Str
 // ---------------------------------------------------------------------------
 
 /// Saves the current project to `path` (`.primeplot` zip bundle).
+/// [app_version] is the running PrimePlot version recorded in the manifest.
 #[flutter_rust_bridge::frb(sync)]
-pub fn save_project(path: String) -> Result<(), String> {
-    save_project_to_zip(&path)
+pub fn save_project(path: String, app_version: String) -> Result<(), String> {
+    save_project_to_zip(&path, &app_version)
 }
 
 /// Loads a `.primeplot` bundle from `path`, replacing all in-memory state.
-/// Returns the restored project tree DTO on success.
+/// Returns the restored project tree DTO plus the app version that saved it.
 #[flutter_rust_bridge::frb(sync)]
-pub fn load_project(path: String) -> Result<crate::api::project::ProjectNode, String> {
-    let tree = load_project_from_zip(&path)?;
-    Ok(tree.into())
+pub fn load_project(path: String) -> Result<LoadedProject, String> {
+    let (tree, manifest) = load_project_from_zip_with_manifest(&path)?;
+    Ok(LoadedProject {
+        tree: tree.into(),
+        app_version: manifest.app_version,
+    })
 }
 
 /// Resets everything to the canonical empty project
@@ -632,13 +661,15 @@ mod tests {
             std::env::temp_dir().display(),
             std::process::id()
         );
-        save_project_to_zip(&path).expect("save must succeed");
+        save_project_to_zip(&path, "0.4.0").expect("save must succeed");
 
         // Mutate state so load must actually restore.
         crate::api::project::restore_tables_engine(HashMap::new());
         crate::api::properties::clear_all_property_stores();
 
-        let tree = load_project_from_zip(&path).expect("load must succeed");
+        let (tree, manifest) =
+            load_project_from_zip_with_manifest(&path).expect("load must succeed");
+        assert_eq!(manifest.app_version, "0.4.0");
         assert_eq!(tree.children.len(), 1);
         let restored = crate::api::project::snapshot_tables_engine();
         let t = restored.get("table_101").expect("table must be restored");
@@ -714,7 +745,7 @@ mod tests {
             std::env::temp_dir().display(),
             std::process::id()
         );
-        save_project_to_zip(&path).expect("save must succeed");
+        save_project_to_zip(&path, "0.4.0").expect("save must succeed");
         crate::api::project::restore_tables_engine(HashMap::new());
         load_project_from_zip(&path).expect("load must succeed");
 
@@ -798,7 +829,7 @@ mod tests {
             std::env::temp_dir().display(),
             std::process::id()
         );
-        save_project_to_zip(&path).expect("save must succeed");
+        save_project_to_zip(&path, "0.4.0").expect("save must succeed");
 
         // Mutate state so load must restore rather than retain.
         crate::api::properties::clear_all_property_stores();

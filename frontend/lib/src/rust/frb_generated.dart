@@ -300,7 +300,7 @@ abstract class RustLibApi extends BaseApi {
 
   List<String> crateApiUserPalettesListRecentColors();
 
-  ProjectNode crateApiPersistenceLoadProject({required String path});
+  LoadedProject crateApiPersistenceLoadProject({required String path});
 
   ProjectNode crateApiProjectMoveProjectNode({
     required String nodeId,
@@ -356,7 +356,10 @@ abstract class RustLibApi extends BaseApi {
     required BigInt newIndex,
   });
 
-  void crateApiPersistenceSaveProject({required String path});
+  void crateApiPersistenceSaveProject({
+    required String path,
+    required String appVersion,
+  });
 
   void crateApiProjectSaveTable({
     required String tableId,
@@ -1926,7 +1929,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "list_recent_colors", argNames: []);
 
   @override
-  ProjectNode crateApiPersistenceLoadProject({required String path}) {
+  LoadedProject crateApiPersistenceLoadProject({required String path}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
@@ -1935,7 +1938,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_project_node,
+          decodeSuccessData: sse_decode_loaded_project,
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiPersistenceLoadProjectConstMeta,
@@ -2313,12 +2316,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  void crateApiPersistenceSaveProject({required String path}) {
+  void crateApiPersistenceSaveProject({
+    required String path,
+    required String appVersion,
+  }) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(path, serializer);
+          sse_encode_String(appVersion, serializer);
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 68)!;
         },
         codec: SseCodec(
@@ -2326,14 +2333,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiPersistenceSaveProjectConstMeta,
-        argValues: [path],
+        argValues: [path, appVersion],
         apiImpl: this,
       ),
     );
   }
 
   TaskConstMeta get kCrateApiPersistenceSaveProjectConstMeta =>
-      const TaskConstMeta(debugName: "save_project", argNames: ["path"]);
+      const TaskConstMeta(
+        debugName: "save_project",
+        argNames: ["path", "appVersion"],
+      );
 
   @override
   void crateApiProjectSaveTable({
@@ -3211,6 +3221,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LoadedProject dco_decode_loaded_project(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return LoadedProject(
+      tree: dco_decode_project_node(arr[0]),
+      appVersion: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
   NodeType dco_decode_node_type(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return NodeType.values[raw as int];
@@ -3869,6 +3891,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LoadedProject sse_decode_loaded_project(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_tree = sse_decode_project_node(deserializer);
+    var var_appVersion = sse_decode_String(deserializer);
+    return LoadedProject(tree: var_tree, appVersion: var_appVersion);
+  }
+
+  @protected
   NodeType sse_decode_node_type(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -4477,6 +4507,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_series_statistics(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_loaded_project(LoadedProject self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_project_node(self.tree, serializer);
+    sse_encode_String(self.appVersion, serializer);
   }
 
   @protected
